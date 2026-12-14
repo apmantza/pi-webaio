@@ -6,6 +6,14 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Added
 
+### Changed
+
+### Fixed
+
+## [1.2.0] - 2026-12-14
+
+### Added
+
 - **Platform-native search: `aio-websearch` gains `source` (`github` / `reddit` / `x`) and `type`.**
   Cross-engine search discovers pages, but a platform's own index is authoritative for that platform.
   `source:"github"` queries the GitHub REST Search API through the existing `ghFetch` seam (so it
@@ -36,8 +44,17 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Changed
 
+- **Disk cache follows the platform cache directory** (#227). `PI_WEBAIO_CACHE_DIR` can override
+  it with an absolute path. Old pulled corpora remain queryable by relative name, and the cache
+  sweeper bounds GitHub clones, maps, logs, and downloads without evicting saved corpora.
+- **Shorter, clearer tool descriptions** (#239, #240). Search lists GitHub, Reddit, and X up front,
+  and the tool metadata uses fewer tokens without changing the parameters.
+
 ### Fixed
 
+- **Google search resolves redirect links where possible** (#237, #241). Resolved destinations
+  are attributed and deduplicated against direct results; unresolved links remain usable.
+- **Platform search shows the correct result count in the Pi UI** (#238).
 - **CDP profile resolution no longer shadows the live Chrome.** `resolveCdpProfileDir()` (single seam
   in `chrome-profile.ts`, used by the Reddit CDP lane) picks the first candidate whose
   `DevToolsActivePort` exists instead of fixed `CDP_PROFILE_DIR || override` precedence — an inherited

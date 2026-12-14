@@ -1,5 +1,11 @@
 # User changelog
 
+## [1.2.0] - 2026-12-14
+
+3 features, 5 fixes, 2 other changes.
+
+Full notes: https://github.com/apmantza/pi-webaio/releases/tag/v1.2.0
+
 ## [1.1.2] - 2026-11-14
 
 1 fix.
@@ -23,9 +29,3 @@ Full notes: https://github.com/apmantza/pi-webaio/releases/tag/v1.1.0
 1 fix, 1 other change.
 
 Full notes: https://github.com/apmantza/pi-webaio/releases/tag/v1.0.9
-
-## [1.0.8] - 2026-09-26
-
-2 features, 7 fixes.
-
-Full notes: https://github.com/apmantza/pi-webaio/releases/tag/v1.0.8
