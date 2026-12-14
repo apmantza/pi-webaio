@@ -124,12 +124,12 @@ export const lazyTools: LazyTool[] = [
 		needsCache: true,
 		description:
 			"Search the web (deduped results with sourceType), or platform index via source: github|reddit|x (x partial). DDG/Brave/Yahoo/Bing/Google + bonuses; ~7s cap. Reddit lane: reddit:true.",
-		promptSnippet: "Search the web for current information or references",
+		promptSnippet: "Search the web, GitHub, Reddit, or X for current information or references",
 		promptGuidelines: [
 			"Use for current/external information.",
 			"Fetch top hits with aio-webfetch/aio-webpull.",
 			"Google on by default; google:false skips. Reddit lane opt-in: reddit:true.",
-			'Platform modes: source:"github"|"reddit"|"x" (+type; +subreddit=archive fallback). x partial only.',
+			'Asking what people say on X, GitHub repos/issues/code, or what Reddit thinks? Use source:"github"|"reddit"|"x" (+type; +subreddit=archive fallback). x partial only — indexed posts, never native.',
 			"compact:true = one line/result for scouting.",
 		],
 		parameters: schema(
@@ -141,7 +141,7 @@ export const lazyTools: LazyTool[] = [
 					default: false,
 				}),
 				source: string(
-					'Platform own index instead of open web. x = web-index only (partial).',
+					'Use for platform-itself questions. Platform own index, not open web; x partial.',
 					{ enum: ["github", "reddit", "x"] },
 				),
 				type: string(
