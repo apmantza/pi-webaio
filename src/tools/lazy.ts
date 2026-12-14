@@ -110,7 +110,7 @@ const routeSchema = schema(
 			"Pattern: substring, glob (*/docs/*), or regex.",
 		),
 		mode: string("Fetcher mode override."),
-		extractor: string("Vertical extractor name (e.g. npm, pypi, wikipedia)."),
+		extractor: string("Extractor name."),
 		browser: string("Browser override."),
 		os: string("OS override."),
 	},
@@ -123,25 +123,25 @@ export const lazyTools: LazyTool[] = [
 		label: "Web Search",
 		needsCache: true,
 		description:
-			"Search the web; returns deduped, cross-engine ranked results with title, url, snippet, and sourceType (official-docs/repo/academic/maintainer-blog/website/community/news/social). Runs DDG, Brave, Yahoo, and Bing in parallel (no keys needed), plus TinyFish (requires TINYFISH_API_KEY) and FireCrawl Keyless (no key, 1k credits/month) as parallel bonus providers, capped at ~7s (returns deterministic partial results at the deadline). Google is enabled by default when Chrome CDP is available. Reddit is OFF by default — opt in per call with reddit:true (requires Chrome CDP). Common: query, max. Situational: compact:true for URL-scouting (one line per result — title + url + sourceType, no snippet), goggles to rerank additively (presets: docs-first, research, news-balanced, or custom rules), prefetch to warm the cache with the top hits, google:false to skip Google only. Platform-native search: source:\"github\" (repositories/issues/code via the GitHub REST Search API), source:\"reddit\" (Chrome CDP), or source:\"x\" (web index filtered to x.com/twitter.com — partial coverage, since X has no keyless search API).",
+			"Search the web (deduped results with sourceType), or platform index via source: github|reddit|x (x partial). DDG/Brave/Yahoo/Bing/Google + bonuses; ~7s cap. Reddit lane: reddit:true.",
 		promptSnippet: "Search the web for current information or references",
 		promptGuidelines: [
-			"Use aio-websearch when the user asks a question that requires current or external information not in your training data.",
-			"After getting search results, use aio-webfetch or aio-webpull to retrieve the full content of the most relevant result.",
-			"Runs DDG/Brave/Yahoo/Bing in parallel. Google requires headless Chrome (auto-launched) and is enabled by default. Reddit is OFF by default; pass reddit:true to include it (also needs Chrome CDP). Set google: false to skip Google.",
-			'For platform-native search pass source:"github" (repositories/issues/code, structured results), source:"reddit" (Chrome CDP; add subreddit to enable the keyless archive fallback when CDP is unavailable/blocked), or source:"x" (partial — indexed posts only). With source set, cross-engine search, Google, and the bonus lanes are skipped; read result coverage/caveat before treating results as complete.',
-			"Set compact: true for URL scouting — one line per result (title + URL + sourceType, no snippet) to minimize token waste.",
+			"Use for current/external information.",
+			"Fetch top hits with aio-webfetch/aio-webpull.",
+			"Google on by default; google:false skips. Reddit lane opt-in: reddit:true.",
+			'Platform modes: source:"github"|"reddit"|"x" (+type; +subreddit=archive fallback). x partial only.',
+			"compact:true = one line/result for scouting.",
 		],
 		parameters: schema(
 			{
-				query: string("Search query (e.g. 'React Server Components RFC')."),
-				max: number("Max results to request from each engine.", { default: 8 }),
-				google: boolean("Also search Google via Chrome CDP.", { default: true }),
-				reddit: boolean("Also search Reddit via Chrome CDP (off by default).", {
+				query: string("Search query."),
+				max: number("Results per engine.", { default: 8 }),
+				google: boolean("Google via CDP.", { default: true }),
+				reddit: boolean("Reddit CDP (off by default).", {
 					default: false,
 				}),
 				source: string(
-					'Search a platform\'s own index instead of the open web: "github" (repositories/issues/code via the GitHub REST Search API), "reddit" (Chrome CDP), or "x" (web index filtered to x.com/twitter.com). When set, cross-engine search, Google, and the bonus lanes are skipped. X has no keyless search API, so that source reports partial coverage.',
+					'Platform own index instead of open web. x = web-index only (partial).',
 					{ enum: ["github", "reddit", "x"] },
 				),
 				type: string(
@@ -154,7 +154,7 @@ export const lazyTools: LazyTool[] = [
 				compact: boolean("Return one compact line per result.", { default: false }),
 				prefetch: {
 					anyOf: [boolean(), number()],
-					description: "Prefetch the top result URLs into the session cache.",
+					description: "Cache top hits speculatively.",
 				},
 				goggles: gogglesSchema,
 			},
@@ -168,14 +168,13 @@ export const lazyTools: LazyTool[] = [
 		name: "aio-webfetch",
 		label: "Web Fetch",
 		description:
-			"Fetch URL(s) to markdown (TLS fingerprinting; PDFs/GitHub/RSC handled); full content always saved + cached — controls shape only what's returned. Patterns: (url) · (url, query) BM25 answer chunks · (urls, query) cited multi-source answer · (urls, compile) one document. Controls: outline, budgetTokens (hard cap), prune (soft), format markdown|html|text|json|raw, summarize (opt-in lossy). Advanced: mode/browser/os/proxy, chunks/RAG params, start_index/max_length, bypass, cacheTtlSeconds, interactive, localCheck, diff, tinyfish/firecrawl/parallel.", 
+			"Fetch URL(s) to markdown; always cached. query=answer, urls+query=cited, compile=one doc. Controls: outline/budgetTokens/prune/format/summarize. Advanced: mode/browser/os/proxy, chunks, pagination, bypass, diff, external APIs.",
 		promptSnippet:
-			"aio-webfetch(url|urls, query?, outline?, budgetTokens?, compile?, format?, …): fetch to markdown, always cached. query → BM25 answer chunks; urls+query → cited answer. Read saved file for full text.",
+			"aio-webfetch(url|urls, query?, budgetTokens?, …): fetch to markdown, cached. Read saved file for full text.",
 		promptGuidelines: [
-			"Use aio-webfetch when the user wants to retrieve specific webpage(s), article(s), or file(s).",
-			"Use aio-webpull when the user wants to download an entire site or docs collection.",
-			"After aio-webfetch completes, use the built-in read tool to inspect the generated markdown file(s).",
-			"Pass `urls:[...]` (or `url` as an array) for parallel multi-fetch; add `query` for a cited multi-source answer.",
+			"Use for specific page(s); aio-webpull for whole sites.",
+			"Read saved file for full content.",
+			"urls:[...]=parallel; +query=cited answer.",
 			"`summarize:true` only when a lossy AI summary is wanted; the default preview/outline is lossless.",
 		],
 		needsUserExtractors: true,
@@ -184,49 +183,49 @@ export const lazyTools: LazyTool[] = [
 			url: {
 				anyOf: [string(), array(string())],
 				description:
-					"URL(s) to fetch; string or array. `urls` wins when both given.",
+					"URL(s); string|array.",
 			},
 			urls: array(
 				string(),
-				"URLs fetched in parallel (precedence over `url`).",
+				"Parallel URLs (over `url`).",
 			),
-			out: string("Output path under temp (single URL; default auto-derived)."),
+			out: string("Output path."),
 			mode: string(
-				"Scrape mode: auto (default, escalates on bot protection), fast, fingerprint, or browser.",
+				"auto|fast|fingerprint|browser (auto escalates).",
 			),
 			browser: string(
-				"TLS fingerprint browser profile (default chrome_145).",
+				"Fingerprint profile (chrome_145).",
 			),
-			os: string("Fingerprint OS (default windows)."),
+			os: string("Fingerprint OS (windows)."),
 			proxy: string(
 				"Proxy URL (http/https/socks5).",
 			),
 			cacheTtlSeconds: number("Cache TTL seconds; omit for fresh."),
-			compile: boolean("Merge batch into one markdown package."),
+			compile: boolean("Merge batch to one doc."),
 			prune: number(
-				"Soft body token budget (markdown only; total can exceed it — budgetTokens is the hard cap). Query-aware with `query`; full body cached.",
+				"Soft budget; hard cap: budgetTokens.",
 			),
 			query: string(
-				"Without `prune`: answer mode (top-k BM25 chunks). With `prune`: relevance filter. Full content cached.",
+				"Without prune: answer mode. With prune: filter.",
 			),
 			topChunks: number(
-				"Answer-mode chunk cap (default 5, min 1).",
+				"Chunk cap (5).",
 				{
 					minimum: 1,
 				},
 			),
-			interactive: boolean("List interactive elements as numbered refs."),
-			start_index: number("Char offset to start from (with max_length)."),
-			max_length: number("Max chars to return (default unlimited)."),
+			interactive: boolean("Numbered interactive refs."),
+			start_index: number("Char offset."),
+			max_length: number("Max chars."),
 			bypass: boolean(
-				"Opt-in paywall bypass chain on paywall-detected pages.",
+				"Paywall bypass (opt-in).",
 			),
 			bypassStrategies: array(
 				string(),
-				"Override the bypass chain. Values: ua:googlebot, ua:bingbot, ua:facebookbot, referer:google, block_js, archive, archive_first, cookies.",
+				"Chain override: ua:googlebot|ua:bingbot|ua:facebookbot|referer:google|block_js|archive|archive_first|cookies.",
 			),
 			format: string(
-				"markdown (default) | html | text | json | raw.",
+				"markdown|html|text|json|raw.",
 				{
 					default: "markdown",
 				},
@@ -235,41 +234,41 @@ export const lazyTools: LazyTool[] = [
 				"Also return RAG chunks (markdown only).",
 			),
 			maxTokens: number(
-				"Chunk size cap when chunks:true (default 512).",
+				"Chunk cap (512).",
 				{ minimum: 1 },
 			),
 			overlapTokens: number(
-				"Chunk overlap tokens (default 50).",
+				"Overlap (50).",
 				{
 					minimum: 0,
 				},
 			),
 			budgetTokens: number(
-				"Hard cap on returned tokens (markdown only; skeleton preserved). Min 100.",
+				"Hard token cap (min 100).",
 				{
 					minimum: 100,
 				},
 			),
 			diff: boolean(
-				"Return only sections changed vs the cached copy.",
+				"Changed sections only.",
 			),
 			localCheck: boolean(
-				"Pre-check pulled corpora for this host; advisory only.",
+				"Corpus pre-check.",
 			),
 			outline: boolean(
-				"Heading outline only (~50 tok); full cached.",
+				"Headings only.",
 			),
 			summarize: boolean(
 				"Lossy AI summary (opt-in; default off).",
 			),
 			tinyfish: boolean(
-				"Via TinyFish API (needs TINYFISH_API_KEY): markdown|html|json.",
+				"TinyFish (key req).",
 			),
 			firecrawl: boolean(
-				"Via Firecrawl Keyless (no key): markdown|html.",
+				"Firecrawl Keyless.",
 			),
 			parallel: boolean(
-				"Via Parallel Extract API (needs PARALLEL_API_KEY): markdown.",
+				"Parallel API (key req).",
 			),
 		}),
 		load: async () => ({
@@ -281,26 +280,26 @@ export const lazyTools: LazyTool[] = [
 		label: "Web Content",
 		needsCache: true,
 		description:
-			"Retrieve previously fetched content from session storage by URL. Content is stored automatically after every successful aio-webfetch or aio-webpull.",
+			"Cached content by URL (stored after fetch/pull).",
 		promptSnippet: "Get stored content from a previous fetch",
 		promptGuidelines: [
-			"Use aio-webcontent when you need the full content of a previously fetched URL without re-downloading.",
-			"Pass diff: true to see a section-level diff of the URL's current cached content against its previous version.",
+			"Full cached content by URL, no re-download.",
+			"diff:true = changed sections vs previous version.",
 		],
 		parameters: schema(
 			{
-				url: string("URL of previously fetched content."),
+				url: string("Cached URL."),
 				budgetTokens: number(
-					"Hard token budget for the content returned to the agent. When set, heading structure is preserved and a footer notes omitted sections. Min 100.",
+					"Hard cap (min 100).",
 					{
 						minimum: 100,
 					},
 				),
 				query: string(
-					"Relevance query for budget-aware pruning. When set alongside budgetTokens, sections are scored by BM25 relevance.",
+					"BM25 relevance.",
 				),
 				diff: boolean(
-					"When true, return a section-level diff of the URL's current cached content against its previous version. Requires at least two fetched versions.",
+					"Changed sections only.",
 				),
 			},
 			["url"],
@@ -313,15 +312,15 @@ export const lazyTools: LazyTool[] = [
 		name: "aio-webresult",
 		label: "Get Stored Result",
 		description:
-			"Retrieve a previously fetched web scrape result by response ID. Results are stored automatically after every successful aio-webfetch or aio-webpull.",
+			"Stored result by response ID; unknown ID lists recent results.",
 		promptSnippet: "Retrieve a stored web scrape by response ID",
 		promptGuidelines: [
-			"Use aio-webresult when you need to retrieve a previously fetched result by its response ID.",
-			"Response IDs are shown after every successful aio-webfetch call.",
-			"Use aio-webcontent to retrieve content by URL instead of by ID.",
+			"Retrieve by response ID.",
+			"IDs shown after fetch.",
+			"By URL: aio-webcontent.",
 		],
 		parameters: schema(
-			{ id: string("Response ID from a previous webfetch call.") },
+			{ id: string("Response ID.") },
 			["id"],
 		),
 		load: async () => ({
@@ -335,21 +334,21 @@ export const lazyTools: LazyTool[] = [
 			"Discover a site's pages (sitemap/robots/nav/crawl; GitHub URLs get tree + feature URLs) without fetching content; URLs grouped by source.",
 		promptSnippet: "Discover pages on a website without fetching content",
 		promptGuidelines: [
-			"Use aio-webmap to discover all pages on a site before a full pull.",
-			"GitHub repo URLs return a file tree, architecture signals, and feature URLs (issues, PRs, releases, tags).",
-			"Returns URLs grouped by discovery source: repo-clone, github-api, github-api:<feature>, sitemaps, robots.txt, navigation, llms.txt, crawl.",
+			"Discover pages before a pull.",
+			"GitHub: tree + architecture + feature URLs.",
+			"Grouped by source (sitemap/robots/nav/crawl).",
 			"Use aio-webpull to actually fetch and convert the discovered pages.",
 		],
 		parameters: schema(
 			{
 				url: string(
-					"URL to discover pages for (e.g. https://docs.example.com or https://github.com/owner/repo).",
+					"Site or GitHub repo URL.",
 				),
-				max: number("Max URLs to discover (default: 100).", { default: 100 }),
+				max: number("Max URLs (100).", { default: 100 }),
 				browser: string(
-					"TLS fingerprint browser profile (default chrome_145).",
+					"Fingerprint profile (chrome_145).",
 				),
-				os: string("Fingerprint OS (default windows)."),
+				os: string("Fingerprint OS (windows)."),
 			},
 			["url"],
 		),
@@ -363,27 +362,27 @@ export const lazyTools: LazyTool[] = [
 		needsUserExtractors: true,
 		needsCache: true,
 		description:
-			"Pull a whole site into local markdown files (offline-queryable via aio-webquery). Discovers pages via sitemap, navigation links, or crawling; writes files preserving URL structure with YAML frontmatter, with anti-bot TLS fingerprinting. Common: url, max, out. Situational: compile (bundle into one context package), resume (checkpoint/resume, auto by default — pass false to force fresh), routes (per-URL-pattern fetcher routing), adaptive (survive element structure changes), bypass (opt-in paywall bypass). Advanced: mode/browser/os/proxy.",
+			"Pull site to local markdown via sitemap/nav/crawl (query: aio-webquery). Advanced: compile/resume/routes/adaptive/bypass.",
 		promptSnippet: "Pull an entire website into local markdown files",
 		promptGuidelines: [
 			"Use aio-webpull to download a whole site/docs collection into local markdown, offline-queryable via aio-webquery.",
-			"After aio-webpull completes, inspect the generated markdown files with the built-in read tool.",
+			"Inspect pulled files with the read tool.",
 		],
 		parameters: schema(
 			{
-				url: string("URL to pull (e.g. https://docs.example.com)."),
-				out: string("Output directory under temp (default: <hostname>)."),
-				max: number("Max pages to pull (default: 100, capped at 500).", {
+				url: string("Site URL."),
+				out: string("Output dir (default: hostname)."),
+				max: number("Pages (default 100, cap 500).", {
 					default: 100,
 				}),
 				mode: string(
-					"auto (default, escalates on bot walls) | fast | fingerprint | browser.",
+					"auto|fast|fingerprint|browser.",
 				),
 				browser: string(
-					"TLS fingerprint profile (default chrome_145; also firefox_147, safari_26, edge_145).",
+					"Fingerprint profile (chrome_145).",
 				),
 				os: string(
-					"Fingerprint OS (default windows; also macos, linux, android, ios).",
+					"Fingerprint OS (windows).",
 				),
 				proxy: string(
 					"Proxy URL (http/https/socks5).",
@@ -396,7 +395,7 @@ export const lazyTools: LazyTool[] = [
 				),
 				routes: array(
 					routeSchema,
-					"Pattern → mode/extractor routes, first match wins.",
+					"Routes (first match).",
 				),
 				adaptive: boolean(
 					"Structural selectors that survive redesigns.",
@@ -415,20 +414,20 @@ export const lazyTools: LazyTool[] = [
 		name: "aio-webquery",
 		label: "Web Query",
 		description:
-			"Search a locally-pulled website corpus (from aio-webpull) using BM25. No re-fetching — offline, token-cheap knowledge base retrieval. Returns top-k relevant chunks with source file, original URL, and heading breadcrumb.",
+			"Offline BM25 search of an aio-webpull corpus; top-k chunks with file/URL/breadcrumb.",
 		promptSnippet: "Search pulled docs locally with BM25",
 		promptGuidelines: [
-			"Use aio-webquery to search content previously pulled with aio-webpull without re-downloading anything.",
-			"Use aio-webpull first if no index exists yet — it will build the BM25 index automatically.",
-			"Use aio-websearch or aio-webfetch for live searches.",
+			"Search pulled content offline.",
+			"No index yet: aio-webpull builds it.",
+			"Live search: aio-websearch/aio-webfetch.",
 		],
 		parameters: schema(
 			{
-				query: string("Search query to run against the local corpus."),
+				query: string("Corpus query."),
 				dir: string(
-					"Directory containing a pulled corpus. Relative paths resolve under the web-aio cache directory ($PI_WEBAIO_CACHE_DIR, or the platform cache dir); absolute paths pass through unchanged.",
+					"Corpus dir (relative = cache dir).",
 				),
-				topK: number("Number of top chunks to return (default: 8).", {
+				topK: number("Chunks (default 8).", {
 					default: 8,
 				}),
 			},
@@ -444,26 +443,26 @@ export const lazyTools: LazyTool[] = [
 		needsUserExtractors: true,
 		needsCache: true,
 		description:
-			"Single-round research orchestrator: fans out aio-websearch over a query (and optional sub-queries), ranks and dedupes sources, fetches the top-N through the webfetch pipeline, indexes them into a local BM25 corpus, and writes an auditable research bundle (STATUS.md, reports/, sources/, data/) to disk. Deterministic retrieval + bookkeeping only — no LLM calls inside the tool; the calling agent writes the cited claims.",
+			"Single-round research: fan-out search, fetch top-N, BM25-index, write auditable bundle. No LLM inside — agent writes claims.",
 		promptSnippet:
-			"aio-webresearch(query, queries?, maxSources?, outDir?, writeBundle?): run a single-round research pass and write a bundle under .pi/webaio-research/",
+			"aio-webresearch(query, queries?, …): single-round research bundle under .pi/webaio-research/",
 		promptGuidelines: [
-			"Use aio-webresearch when the user wants a multi-source research pass with a durable, auditable trail (as opposed to a single aio-websearch/aio-webfetch call).",
-			"This is a single-round MVP: one fan-out of searches, one fetch pass. There is no iterative follow-up loop yet.",
-			"After the tool returns, read reports/EVIDENCE.md and data/evidence.json, then fill in reports/CLAIMS.md yourself — the tool does not call an LLM to synthesize claims.",
-			"Pass queries with a few complementary phrasings (different phrasings/angles) to widen coverage beyond the single query.",
+			"Multi-source research with durable audit trail.",
+			"Single-round only (no follow-up loop).",
+			"Then fill CLAIMS.md from EVIDENCE.md yourself.",
+			"queries: complementary phrasings widen coverage.",
 		],
 		parameters: schema(
 			{
-				query: string("Primary research question or topic."),
-				queries: array(string(), "Optional sub-queries; capped at six total."),
-				maxSources: number("Maximum sources to fetch; clamped to 3-12.", {
+				query: string("Research question."),
+				queries: array(string(), "Sub-queries (max 6 total)."),
+				maxSources: number("Sources to fetch (3-12).", {
 					default: 6,
 					minimum: 3,
 					maximum: 12,
 				}),
-				outDir: string("Output directory for the research bundle."),
-				writeBundle: boolean("Write the research bundle to disk.", {
+				outDir: string("Bundle output dir."),
+				writeBundle: boolean("Write bundle (default true).", {
 					default: true,
 				}),
 				goggles: gogglesSchema,
