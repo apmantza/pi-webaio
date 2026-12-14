@@ -5,6 +5,7 @@
 
 import assert from "node:assert";
 import test from "node:test";
+import { registerWebsearchTool } from "../src/tools/websearch.ts";
 import {
 	createSearchProgressComponent,
 	createSearchResultComponent,
@@ -49,6 +50,40 @@ function strip(s) {
 }
 
 // ─── providerFromEngineStatus ───────────────────────────────────────
+
+test("vertical search mode: TUI result counts items instead of 0", async () => {
+	// Recurrence (2026-12-14): vertical-mode execute returned details with
+	// `itemCount` but no `results`, and the TUI renderer counts
+	// `details.results?.length ?? 0` — every vertical search displayed
+	// "✓ 0 results" while the markdown content listed real results.
+	let tool;
+	registerWebsearchTool(
+		{ registerTool: (t) => { tool = t; } },
+		{
+			runVerticalSearch: async () => ({
+				source: "x",
+				ok: true,
+				coverage: "partial",
+				backend: "web-index",
+				caveat: "Indexed public posts only.",
+				items: Array.from({ length: 5 }, (_, i) => ({
+					title: `Post ${i + 1}`,
+					url: `https://x.com/a/status/${i + 1}`,
+					snippet: `body ${i + 1}`,
+					meta: { domain: "x.com" },
+				})),
+			}),
+		},
+	);
+	const result = await tool.execute("t", { query: "pi-lens", source: "x" }, undefined, undefined);
+	const theme = makeTheme();
+	const comp = tool.renderResult(result, { expanded: true }, theme);
+	const out = strip(comp.render(100).join("\n"));
+	assert.match(out, /5 results/);
+	assert.doesNotMatch(out, /0 results/);
+	assert.match(out, /Post 1/);
+	assert.match(out, /Indexed public posts only/);
+});
 
 test("providerFromEngineStatus: missing entry → skipped", () => {
 	const p = providerFromEngineStatus("ddg", "DDG", undefined);
