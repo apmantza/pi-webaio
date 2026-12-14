@@ -4,6 +4,10 @@
 // bypassing anti-bot controls.
 
 import { readResponseTextWithProgress } from "../fetch.ts";
+import {
+	fetchRedditPostViaCdp,
+	type RedditCdpRead,
+} from "./reddit_cdp.ts";
 import type { VerticalResult } from "./types.ts";
 
 /** Bound on each block-detection probe — connect/headers and body read. */
@@ -130,6 +134,7 @@ async function detectRedditBlock(url: string): Promise<string | null> {
 export async function extractReddit(
 	url: string,
 	fetchJson: (url: string) => Promise<unknown | null>,
+	cdpRead: (url: string) => Promise<RedditCdpRead | null> = fetchRedditPostViaCdp,
 ): Promise<VerticalResult | null> {
 	// Normalize to .json endpoint
 	const jsonUrl = url.replace(/\/?$/, ".json");
@@ -143,13 +148,29 @@ export async function extractReddit(
 		// Try a plain text fetch so we can see WHY it failed — Reddit's
 		// "blocked by network security" 403 page is a giant HTML doc, not
 		// JSON, and we want to differentiate that from a 404.
+		// .json is gated from this network, but the dedicated Chrome that
+		// powers Reddit search can usually still read the page (observed
+		// live 2026-12-14). Try that lane before surfacing the block.
+		const cdpResult = await cdpRead(url).catch(() => null);
+		if (cdpResult?.kind === "ok") {
+			return {
+				ok: true,
+				url,
+				title: cdpResult.title,
+				content: `# ${cdpResult.title}\n\n${cdpResult.content}\n`,
+			};
+		}
 		const blockedHint = await detectRedditBlock(url);
+		const baseError =
+			blockedHint ??
+			"Reddit post unavailable: may be blocked, rate-limited, or requires authentication. Reddit returns structured errors rather than bypassing bot controls.";
 		return {
 			ok: false,
 			url,
 			error:
-				blockedHint ??
-				"Reddit post unavailable: may be blocked, rate-limited, or requires authentication. Reddit returns structured errors rather than bypassing bot controls.",
+				cdpResult?.kind === "blocked"
+					? `${baseError} The Chrome CDP read lane was also blocked (${cdpResult.reason}).`
+					: baseError,
 			content: "",
 		};
 	}

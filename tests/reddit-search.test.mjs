@@ -20,15 +20,35 @@ const {
 	clearMainContext,
 	CDPClient,
 	evalInMainContext,
+	cdpPortFromChromeCmdline,
 } = await import("../src/verticals/_cdp-shared.ts");
-const { searchReddit, isRedditBlocked } = await import(
+const { searchReddit, isRedditBlocked, redditBlockReason } = await import(
 	"../src/verticals/reddit_search.ts",
 );
 
+/**
+ * Pin BOTH profile variables to one directory. Post-fix resolution
+ * (resolveCdpProfileDir) considers PI_WEBAIO_CHROME_PROFILE_DIR and
+ * CDP_PROFILE_DIR and picks the first whose DevToolsActivePort exists, so a
+ * test that pins only CDP_PROFILE_DIR leaks to the developer's live profile
+ * when that variable is also set — these tests must be hermetic either way.
+ */
+function pinProfileEnv(dir) {
+	const prevCdp = process.env.CDP_PROFILE_DIR;
+	const prevProj = process.env.PI_WEBAIO_CHROME_PROFILE_DIR;
+	process.env.CDP_PROFILE_DIR = dir;
+	process.env.PI_WEBAIO_CHROME_PROFILE_DIR = dir;
+	return () => {
+		if (prevCdp === undefined) delete process.env.CDP_PROFILE_DIR;
+		else process.env.CDP_PROFILE_DIR = prevCdp;
+		if (prevProj === undefined) delete process.env.PI_WEBAIO_CHROME_PROFILE_DIR;
+		else process.env.PI_WEBAIO_CHROME_PROFILE_DIR = prevProj;
+	};
+}
+
 test("Reddit search: returns null when Chrome DevToolsActivePort is missing", async () => {
-	const prevProfile = process.env.CDP_PROFILE_DIR;
-	// Point to a non-existent profile directory
-	process.env.CDP_PROFILE_DIR = "/tmp/nonexistent-reddit-cdp-profile-xyz";
+	// Point BOTH profile variables at a non-existent directory.
+	const restoreEnv = pinProfileEnv("/tmp/nonexistent-reddit-cdp-profile-xyz");
 
 	try {
 		const result = await searchReddit("langchain");
@@ -38,8 +58,7 @@ test("Reddit search: returns null when Chrome DevToolsActivePort is missing", as
 			"should return null when Chrome is unavailable",
 		);
 	} finally {
-		if (prevProfile === undefined) delete process.env.CDP_PROFILE_DIR;
-		else process.env.CDP_PROFILE_DIR = prevProfile;
+		restoreEnv();
 	}
 });
 
@@ -47,6 +66,117 @@ test("Reddit block detection uses the boolean Runtime.evaluate value", () => {
 	assert.equal(isRedditBlocked(true), true);
 	assert.equal(isRedditBlocked(false), false);
 	assert.equal(isRedditBlocked("true"), false);
+});
+
+test("CDP discovery: only a Chrome running OUR profile dir yields its port", () => {
+	const ours = "/home/x/.cache/pi-webaio/chrome-profile";
+	const chrome = (dir) =>
+		`/opt/google/chrome/chrome --remote-debugging-port=9222 --user-data-dir=${dir} --headless=new`;
+	assert.equal(cdpPortFromChromeCmdline(chrome(ours), ours), 9222);
+	// Foreign profile on the same port must never be adopted.
+	assert.equal(cdpPortFromChromeCmdline(chrome("/tmp/other-profile"), ours), null);
+	// Our profile but no debugging port flag.
+	assert.equal(
+		cdpPortFromChromeCmdline(`/usr/bin/chrome --user-data-dir=${ours}`, ours),
+		null,
+	);
+	// NUL-separated /proc cmdline shape.
+	assert.equal(
+		cdpPortFromChromeCmdline(chrome(ours).replaceAll(" ", "\0"), ours),
+		9222,
+	);
+	assert.equal(cdpPortFromChromeCmdline(null, ours), null);
+	assert.equal(cdpPortFromChromeCmdline("", ours), null);
+});
+
+test("Reddit block reason normalizes the Runtime.evaluate string result", () => {
+	assert.equal(redditBlockReason("network-security"), "network-security");
+	assert.equal(redditBlockReason("login-required"), "login-required");
+	assert.equal(redditBlockReason(""), "");
+	assert.equal(redditBlockReason(true), "");
+	assert.equal(redditBlockReason(undefined), "");
+});
+
+/**
+ * Recurrence: the Reddit CDP lane was the only browser consumer sending no
+ * stealth patches (Playwright fetch and the CDP extractors both inject the
+ * shared STEALTH_SCRIPT). Registration must precede Page.navigate — a
+ * new-document script registered after navigation never runs on that
+ * document. Also pins the named block reason reaching the error.
+ */
+test("Reddit search registers stealth before navigating and names the block reason", async () => {
+	const profile = await mkdtemp(join(tmpdir(), "pi-webaio-reddit-profile-"));
+	const methods = [];
+	let stealthSourceLength = 0;
+	const server = createServer((_req, res) => {
+		res.writeHead(200, { "content-type": "application/json" });
+		res.end('{"Browser":"test"}');
+	});
+	const wss = new WebSocketServer({ server });
+	wss.on("connection", (socket) => {
+		socket.on("message", (data) => {
+			const request = JSON.parse(data.toString());
+			methods.push(request.method);
+			const reply = (result) =>
+				socket.send(JSON.stringify({ id: request.id, result }));
+			switch (request.method) {
+				case "Target.getTargets":
+					reply({ targetInfos: [] });
+					break;
+				case "Target.createTarget":
+					reply({ targetId: "t-stealth" });
+					break;
+				case "Target.attachToTarget":
+					reply({ sessionId: "s-stealth" });
+					break;
+				case "Page.addScriptToEvaluateOnNewDocument":
+					stealthSourceLength = (request.params?.source ?? "").length;
+					reply({ identifier: "stealth-1" });
+					break;
+				case "Page.navigate":
+					reply({});
+					socket.send(
+						JSON.stringify({
+							method: "Page.loadEventFired",
+							sessionId: "s-stealth",
+							params: {},
+						}),
+					);
+					break;
+				case "Runtime.evaluate": {
+					const expr = request.params?.expression ?? "";
+					if (expr.includes("js_challenge")) {
+						reply({ result: { value: "network-security" } });
+					} else if (expr.includes("sdui-post-unit")) {
+						reply({ result: { value: "1" } });
+					} else {
+						reply({ result: { value: "" } });
+					}
+					break;
+				}
+				default:
+					reply({});
+			}
+		});
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const port = server.address().port;
+	await writeFile(join(profile, "DevToolsActivePort"), `${port}\n/devtools/browser/test\n`);
+	const restoreEnv = pinProfileEnv(profile);
+	try {
+		const result = await searchReddit("typescript strict mode");
+		assert.equal(result?.ok, false);
+		assert.match(result?.error ?? "", /network-security/);
+		assert.ok(stealthSourceLength > 100, "stealth script source was registered");
+		const stealthAt = methods.indexOf("Page.addScriptToEvaluateOnNewDocument");
+		const navigateAt = methods.indexOf("Page.navigate");
+		assert.ok(stealthAt !== -1, "stealth registration happened");
+		assert.ok(stealthAt < navigateAt, "stealth registered before navigation");
+	} finally {
+		restoreEnv();
+		await new Promise((resolve) => wss.close(resolve));
+		await new Promise((resolve) => server.close(resolve));
+	}
 });
 
 test("Reddit search closes a created target when session setup fails", async () => {
@@ -75,16 +205,14 @@ test("Reddit search closes a created target when session setup fails", async () 
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const port = server.address().port;
 	await writeFile(join(profile, "DevToolsActivePort"), `${port}\n/devtools/browser/test\n`);
-	const previous = process.env.CDP_PROFILE_DIR;
-	process.env.CDP_PROFILE_DIR = profile;
+	const restoreEnv = pinProfileEnv(profile);
 	try {
 		const result = await searchReddit("setup failure");
 		assert.equal(result?.ok, false);
 		assert.match(result?.error ?? "", /attach failed/);
 		assert.equal(closeCount, 1);
 	} finally {
-		if (previous === undefined) delete process.env.CDP_PROFILE_DIR;
-		else process.env.CDP_PROFILE_DIR = previous;
+		restoreEnv();
 		await new Promise((resolve) => wss.close(resolve));
 		await new Promise((resolve) => server.close(resolve));
 	}
@@ -137,8 +265,7 @@ test("Reddit search recovers a leaked target when the createTarget response is l
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const port = server.address().port;
 	await writeFile(join(profile, "DevToolsActivePort"), `${port}\n/devtools/browser/test\n`);
-	const previous = process.env.CDP_PROFILE_DIR;
-	process.env.CDP_PROFILE_DIR = profile;
+	const restoreEnv = pinProfileEnv(profile);
 	try {
 		const result = await searchReddit("lost create response");
 		assert.equal(result?.ok, false, "should settle with an error result");
@@ -155,8 +282,7 @@ test("Reddit search recovers a leaked target when the createTarget response is l
 		assert.deepEqual(unhandled, [], "no unhandled rejections");
 	} finally {
 		process.off("unhandledRejection", onUnhandled);
-		if (previous === undefined) delete process.env.CDP_PROFILE_DIR;
-		else process.env.CDP_PROFILE_DIR = previous;
+		restoreEnv();
 		await new Promise((resolve) => wss.close(resolve));
 		await new Promise((resolve) => server.close(resolve));
 	}
@@ -194,8 +320,7 @@ test("Reddit search settles cleanly and closes the socket when closeTarget fails
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const port = server.address().port;
 	await writeFile(join(profile, "DevToolsActivePort"), `${port}\n/devtools/browser/test\n`);
-	const previous = process.env.CDP_PROFILE_DIR;
-	process.env.CDP_PROFILE_DIR = profile;
+	const restoreEnv = pinProfileEnv(profile);
 	try {
 		const result = await searchReddit("close failure");
 		assert.equal(result?.ok, false, "should settle with an error result");
@@ -208,8 +333,7 @@ test("Reddit search settles cleanly and closes the socket when closeTarget fails
 		}
 		assert.equal(socketClosed, true, "CDP socket closed after failed teardown");
 	} finally {
-		if (previous === undefined) delete process.env.CDP_PROFILE_DIR;
-		else process.env.CDP_PROFILE_DIR = previous;
+		restoreEnv();
 		await new Promise((resolve) => wss.close(resolve));
 		await new Promise((resolve) => server.close(resolve));
 	}

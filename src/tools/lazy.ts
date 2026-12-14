@@ -123,12 +123,13 @@ export const lazyTools: LazyTool[] = [
 		label: "Web Search",
 		needsCache: true,
 		description:
-			"Search the web; returns deduped, cross-engine ranked results with title, url, snippet, and sourceType (official-docs/repo/academic/maintainer-blog/website/community/news/social). Runs DDG, Brave, Yahoo, and Bing in parallel (no keys needed), plus TinyFish (requires TINYFISH_API_KEY) and FireCrawl Keyless (no key, 1k credits/month) as parallel bonus providers, capped at ~7s (returns deterministic partial results at the deadline). Google is enabled by default when Chrome CDP is available. Reddit is OFF by default — opt in per call with reddit:true (requires Chrome CDP). Common: query, max. Situational: compact:true for URL-scouting (one line per result — title + url + sourceType, no snippet), goggles to rerank additively (presets: docs-first, research, news-balanced, or custom rules), prefetch to warm the cache with the top hits, google:false to skip Google only.",
+			"Search the web; returns deduped, cross-engine ranked results with title, url, snippet, and sourceType (official-docs/repo/academic/maintainer-blog/website/community/news/social). Runs DDG, Brave, Yahoo, and Bing in parallel (no keys needed), plus TinyFish (requires TINYFISH_API_KEY) and FireCrawl Keyless (no key, 1k credits/month) as parallel bonus providers, capped at ~7s (returns deterministic partial results at the deadline). Google is enabled by default when Chrome CDP is available. Reddit is OFF by default — opt in per call with reddit:true (requires Chrome CDP). Common: query, max. Situational: compact:true for URL-scouting (one line per result — title + url + sourceType, no snippet), goggles to rerank additively (presets: docs-first, research, news-balanced, or custom rules), prefetch to warm the cache with the top hits, google:false to skip Google only. Platform-native search: source:\"github\" (repositories/issues/code via the GitHub REST Search API), source:\"reddit\" (Chrome CDP), or source:\"x\" (web index filtered to x.com/twitter.com — partial coverage, since X has no keyless search API).",
 		promptSnippet: "Search the web for current information or references",
 		promptGuidelines: [
 			"Use aio-websearch when the user asks a question that requires current or external information not in your training data.",
 			"After getting search results, use aio-webfetch or aio-webpull to retrieve the full content of the most relevant result.",
 			"Runs DDG/Brave/Yahoo/Bing in parallel. Google requires headless Chrome (auto-launched) and is enabled by default. Reddit is OFF by default; pass reddit:true to include it (also needs Chrome CDP). Set google: false to skip Google.",
+			'For platform-native search pass source:"github" (repositories/issues/code, structured results), source:"reddit" (Chrome CDP; add subreddit to enable the keyless archive fallback when CDP is unavailable/blocked), or source:"x" (partial — indexed posts only). With source set, cross-engine search, Google, and the bonus lanes are skipped; read result coverage/caveat before treating results as complete.',
 			"Set compact: true for URL scouting — one line per result (title + URL + sourceType, no snippet) to minimize token waste.",
 		],
 		parameters: schema(
@@ -139,6 +140,17 @@ export const lazyTools: LazyTool[] = [
 				reddit: boolean("Also search Reddit via Chrome CDP (off by default).", {
 					default: false,
 				}),
+				source: string(
+					'Search a platform\'s own index instead of the open web: "github" (repositories/issues/code via the GitHub REST Search API), "reddit" (Chrome CDP), or "x" (web index filtered to x.com/twitter.com). When set, cross-engine search, Google, and the bonus lanes are skipped. X has no keyless search API, so that source reports partial coverage.',
+					{ enum: ["github", "reddit", "x"] },
+				),
+				type: string(
+					'Result shape: "repositories" (default), "issues", or "code" for source:"github"; "posts" for source:"x".',
+					{ enum: ["repositories", "issues", "code", "posts"] },
+				),
+				subreddit: string(
+					'Subreddit scope for source:"reddit" (with or without r/). Enables the keyless Arctic Shift archive fallback when the Chrome CDP lane is unavailable or blocked; the archive is subreddit-scoped, may lag live Reddit, and reports partial coverage.',
+				),
 				compact: boolean("Return one compact line per result.", { default: false }),
 				prefetch: {
 					anyOf: [boolean(), number()],
