@@ -168,7 +168,7 @@ export const lazyTools: LazyTool[] = [
 		name: "aio-webfetch",
 		label: "Web Fetch",
 		description:
-			"Fetch URL(s) to markdown; always cached. query=answer, urls+query=cited, compile=one doc. Controls: outline/budgetTokens/prune/format/summarize. Advanced: mode/browser/os/proxy, chunks, pagination, bypass, diff, external APIs.",
+			"Fetch URL(s) to markdown; always cached. query=answer, urls+query=cited, compile=one doc. Controls: outline/budgetTokens/prune/format/summarize(opt-in). Advanced: mode/browser/os/proxy/chunks/pagination/bypass/diff/APIs.",
 		promptSnippet:
 			"aio-webfetch(url|urls, query?, budgetTokens?, …): fetch to markdown, cached. Read saved file for full text.",
 		promptGuidelines: [
@@ -262,13 +262,13 @@ export const lazyTools: LazyTool[] = [
 				"Lossy AI summary (opt-in; default off).",
 			),
 			tinyfish: boolean(
-				"TinyFish (key req).",
+				"TinyFish (TINYFISH_API_KEY).",
 			),
 			firecrawl: boolean(
 				"Firecrawl Keyless.",
 			),
 			parallel: boolean(
-				"Parallel API (key req).",
+				"Parallel API (PARALLEL_API_KEY).",
 			),
 		}),
 		load: async () => ({
@@ -449,7 +449,7 @@ export const lazyTools: LazyTool[] = [
 		promptGuidelines: [
 			"Multi-source research with durable audit trail.",
 			"Single-round only (no follow-up loop).",
-			"Then fill CLAIMS.md from EVIDENCE.md yourself.",
+			"Fill CLAIMS.md from EVIDENCE.md.",
 			"queries: complementary phrasings widen coverage.",
 		],
 		parameters: schema(
