@@ -69,10 +69,10 @@ export interface GoogleSearchResult {
 	snippet: string;
 	/**
 	 * Raw SERP `<cite>` breadcrumb (e.g. `"https://docs.deno.com › ..."`).
-	 * Present when the extractor could read one; the result `url` may be an
-	 * opaque `/goto?url=CAES…` redirect, in which case callers derive the
-	 * ranking domain via `domainFromGoogleCite(cite)` instead of
-	 * `extractDomain(url)` (which would yield `google.com`).
+	 * Present when the extractor could read one. `url` is canonicalized by
+	 * resolveGoogleGotoUrls when budget allows; when it still holds an
+	 * opaque `/goto?url=CAES…` redirect, callers derive the ranking domain
+	 * via `domainFromGoogleCite(cite)` instead of `extractDomain(url)`.
 	 */
 	cite?: string;
 }
@@ -113,6 +113,93 @@ export interface GoogleSearchOutput {
 	 * legacy path, which has no such flag). Absent on a full SERP.
 	 */
 	degraded?: boolean;
+}
+
+/** True for Google `/goto`|`/url` redirect wrappers (parity with search.ts isGoogleRedirectUrl). */
+export function isGoogleGotoUrl(url: string): boolean {
+	try {
+		const u = new URL(url);
+		const host = u.hostname.toLowerCase();
+		if (host !== "google.com" && !host.endsWith(".google.com")) return false;
+		return u.pathname === "/goto" || u.pathname === "/url";
+	} catch {
+		return false;
+	}
+}
+
+export interface ResolveGoogleGotoOptions {
+	signal?: AbortSignal;
+	deadlineAt?: number;
+	/** Per-request timeout ms (default 1200). */
+	timeoutMs?: number;
+	concurrency?: number;
+}
+
+/**
+ * Resolve opaque `/goto?url=CAES…` result URLs to their canonical
+ * destinations (issue #237). A GET with redirect-follow lands on the
+ * target when Google serves a redirect (probed live 2026-12-14: pi.dev
+ * and youtube.com resolved; HEAD never does — it returns another /goto).
+ * Some gotos instead return a 200 JS interstitial with no Location and
+ * no target URL in the body (the CAES token is opaque binary, no local
+ * decode), detected here by the still-goto final URL. Bounded: batched
+ * concurrency, per-request timeout, whole-pass deadline. Any failure
+ * keeps the original URL — cite-based domain derivation and
+ * dropGoogleRedirectDuplicates remain the fallback for unresolved hits.
+ * The body is cancelled immediately — only the final URL matters.
+ */
+export async function resolveGoogleGotoUrls(
+	results: GoogleSearchResult[],
+	options: ResolveGoogleGotoOptions = {},
+): Promise<GoogleSearchResult[]> {
+	const gotoUrls = [
+		...new Set(
+			results.filter((r) => isGoogleGotoUrl(r.url)).map((r) => r.url),
+		),
+	];
+	if (gotoUrls.length === 0) return results;
+	const concurrency = Math.max(1, options.concurrency ?? 4);
+	const resolveOne = async (url: string): Promise<string> => {
+		const remaining =
+			options.deadlineAt === undefined
+			? Number.POSITIVE_INFINITY
+			: options.deadlineAt - Date.now();
+		if (remaining <= 0) return url;
+		const timeoutSignal = AbortSignal.timeout(
+			Math.min(options.timeoutMs ?? 1200, remaining),
+		);
+		const signal =
+			options.signal && typeof AbortSignal.any === "function"
+				? AbortSignal.any([options.signal, timeoutSignal])
+				: timeoutSignal;
+		try {
+			const res = await fetch(url, {
+				method: "GET",
+				redirect: "follow",
+				signal,
+			});
+			await res.body?.cancel().catch(() => {});
+			return res.url && !isGoogleGotoUrl(res.url) ? res.url : url;
+		} catch {
+			return url;
+		}
+	};
+	const resolved = new Map<string, string>();
+	for (let i = 0; i < gotoUrls.length; i += concurrency) {
+		const batch = gotoUrls.slice(i, i + concurrency);
+		const finals = await Promise.all(batch.map(resolveOne));
+		batch.forEach((u, j) => resolved.set(u, finals[j]!));
+	}
+	let changed = false;
+	const mapped = results.map((r) => {
+		const finalUrl = resolved.get(r.url);
+		if (finalUrl && finalUrl !== r.url) {
+			changed = true;
+			return { ...r, url: finalUrl };
+		}
+		return r;
+	});
+	return changed ? mapped : results;
 }
 
 export interface ChromeStatus {
@@ -2493,7 +2580,7 @@ export interface GoogleSearchDependencies {
 }
 
 /** Injectable seam used by offline tests; production callers use googleSearch. */
-export async function googleSearchWithDependencies(
+async function googleSearchWithDependenciesImpl(
 	query: string,
 	options: GoogleSearchOptions = {},
 	dependencies: GoogleSearchDependencies = {},
@@ -3144,6 +3231,28 @@ export async function googleSearchWithDependencies(
 			throw legacyError;
 		}
 	}
+}
+
+export async function googleSearchWithDependencies(
+	query: string,
+	options: GoogleSearchOptions = {},
+	dependencies: GoogleSearchDependencies = {},
+): Promise<GoogleSearchOutput> {
+	const output = await googleSearchWithDependenciesImpl(
+		query,
+		options,
+		dependencies,
+	);
+	// Canonicalize opaque /goto result URLs (issue #237) within a small
+	// slice of the caller's remaining budget; when the deadline is
+	// already spent, results pass through untouched.
+	const deadlineAt = Math.min(options.deadlineAt ?? Infinity, Date.now() + 2000);
+	if (Date.now() >= deadlineAt) return output;
+	const results = await resolveGoogleGotoUrls(output.results, {
+		signal: options.signal,
+		deadlineAt,
+	});
+	return results === output.results ? output : { ...output, results };
 }
 
 export function googleSearch(
