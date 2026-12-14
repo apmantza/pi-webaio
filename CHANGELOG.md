@@ -6,9 +6,53 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Added
 
+- **Platform-native search: `aio-websearch` gains `source` (`github` / `reddit` / `x`) and `type`.**
+  Cross-engine search discovers pages, but a platform's own index is authoritative for that platform.
+  `source:"github"` queries the GitHub REST Search API through the existing `ghFetch` seam (so it
+  inherits the `GITHUB_TOKEN` → `GH_TOKEN` → `gh auth token` chain and the 429/5xx retry policy) and
+  returns structured items — stars, language, open issues, issue/PR state and comment counts — that no
+  SERP carries. `source:"reddit"` reuses the existing CDP lane rather than adding a second Reddit
+  implementation. `source:"x"` has no keyless API, so it is served through the web index filtered to
+  `x.com`/`twitter.com`.
+  Every result declares `coverage` (`full` / `partial`), `backend`, and an optional `caveat`, and the
+  rendered text repeats them, so an indexed answer can never be mistaken for native search. A missing
+  CDP lane reports *unavailable*, which is a different answer from *no results*. With `source` unset the
+  cross-engine path is byte-for-byte unchanged.
+
+- **`source:"reddit"` gains a keyless archive fallback.** When the Chrome CDP lane is unavailable or
+  blocked and the caller scopes the query with the new `subreddit` parameter, the search falls back to
+  the Arctic Shift public archive (`backend: "reddit-arctic-shift"`, coverage `partial`): the archive
+  only answers subreddit-scoped keyword queries and can lag live Reddit, so it is a fallback, never a
+  replacement — a successful-but-empty CDP answer does not fall back, and the CDP failure stays in the
+  caveat. Bounded to 8s and the caller's deadline. (Upstream-verified limitation: Arctic Shift's API
+  returned `422 Timeout` throughout 2026-12-14, so the fallback is unit-tested against stubbed
+  payloads and will report that error honestly until the archive recovers.)
+- **X post reads: FxTwitter vertical.** `aio-webfetch` on an `x.com`/`twitter.com` status URL now
+  extracts through FxTwitter's keyless public JSON (text, author, metrics, media, quoted post) —
+  a *read* lane for a known URL, not search (X still has no keyless search API). A dead transport or a
+  deleted/protected post (FxTwitter 404, which the fetch seam surfaces as null) falls through to the
+  generic pipeline. 22 built-in
+  verticals.
+
 ### Changed
 
 ### Fixed
+
+- **CDP profile resolution no longer shadows the live Chrome.** `resolveCdpProfileDir()` (single seam
+  in `chrome-profile.ts`, used by the Reddit CDP lane) picks the first candidate whose
+  `DevToolsActivePort` exists instead of fixed `CDP_PROFILE_DIR || override` precedence — an inherited
+  stale `CDP_PROFILE_DIR` previously made the lane report "not running" while Chrome was up.
+- **Reddit CDP lane: shared stealth injection + named block reasons.** The lane was the only browser
+  consumer injecting no stealth script; it now registers the shared `STEALTH_SCRIPT` before navigation
+  (live before/after probes showed the intermittent network-security block clearing independently, so
+  this is lane convergence, not a claimed cure). Blocked pages now name the reason
+  (`network-security`, `login-required`, …) instead of one generic message.
+- **Reddit post reads rescue via CDP; CDP discovery is identity-verified.** When the `.json` endpoint
+  is blocked from this network (403 observed live while CDP search still worked), `aio-webfetch` on a
+  Reddit post now reads the page in the dedicated Chrome instead of failing. Discovery no longer
+  depends solely on `DevToolsActivePort` (observed deleted from the profile dir while Chrome kept
+  serving): it falls back to launch.mjs's pid-file/proc-cmdline identity check — a Chrome is trusted
+  only when its cmdline proves it runs our profile dir, and nothing is ever adopted or killed blind.
 
 ## [1.1.2] - 2026-11-14
 

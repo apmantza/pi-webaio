@@ -101,6 +101,9 @@ test("Reddit: network block produces specific error message", async () => {
 					return null;
 				}
 			},
+			// CDP read lane pinned off: these tests judge the .json error
+			// paths, and must not depend on a dev machine's live Chrome.
+			async () => null,
 		);
 		assert.strictEqual(result?.ok, false);
 		assert.ok(result?.error, "should have an error message");
@@ -134,6 +137,9 @@ test("Reddit: rate-limit (403 without block marker) reports rate limit", async (
 					return null;
 				}
 			},
+			// CDP read lane pinned off: these tests judge the .json error
+			// paths, and must not depend on a dev machine's live Chrome.
+			async () => null,
 		);
 		assert.strictEqual(result?.ok, false);
 		assert.ok(result?.error);
@@ -175,6 +181,9 @@ test("Reddit: 5xx server error reports server error", async () => {
 					return null;
 				}
 			},
+			// CDP read lane pinned off: these tests judge the .json error
+			// paths, and must not depend on a dev machine's live Chrome.
+			async () => null,
 		);
 		assert.strictEqual(result?.ok, false);
 		assert.ok(result?.error);
@@ -217,6 +226,9 @@ test("Reddit: Reddit fully down (both main and home fail) reports network down",
 					return null;
 				}
 			},
+			// CDP read lane pinned off: these tests judge the .json error
+			// paths, and must not depend on a dev machine's live Chrome.
+			async () => null,
 		);
 		assert.strictEqual(result?.ok, false);
 		assert.ok(result?.error);
@@ -255,6 +267,9 @@ test("Reddit: 404 on post reports post-not-found", async () => {
 					return null;
 				}
 			},
+			// CDP read lane pinned off: these tests judge the .json error
+			// paths, and must not depend on a dev machine's live Chrome.
+			async () => null,
 		);
 		assert.strictEqual(result?.ok, false);
 		assert.ok(result?.error);
@@ -354,4 +369,63 @@ test("Reddit: matchesReddit matches post URLs", async () => {
 		false,
 		"non-reddit host should not match",
 	);
+});
+
+test("Reddit: CDP read rescues a post when .json is blocked", async () => {
+	const restore = stubRedditFetch();
+	try {
+		const result = await extractReddit(
+			"https://www.reddit.com/r/ZaiGLM/comments/abc/test/",
+			async (u) => {
+				const res = await fetch(u);
+				if (!res.ok) return null;
+				const text = await res.text();
+				try {
+					return JSON.parse(text);
+				} catch {
+					return null;
+				}
+			},
+			async () => ({
+				kind: "ok",
+				title: "Test Post",
+				content: "r/ZaiGLM\nu/someone\nTest Post\n\nBody via CDP.",
+			}),
+		);
+		assert.strictEqual(result?.ok, true);
+		assert.ok(result?.content?.includes("Body via CDP."));
+		assert.strictEqual(result?.title, "Test Post");
+	} finally {
+		restore();
+	}
+});
+
+test("Reddit: a CDP block is appended to the .json block error", async () => {
+	const restore = stubRedditFetch();
+	try {
+		const result = await extractReddit(
+			"https://www.reddit.com/r/ZaiGLM/comments/abc/test/",
+			async (u) => {
+				const res = await fetch(u);
+				if (!res.ok) return null;
+				const text = await res.text();
+				try {
+					return JSON.parse(text);
+				} catch {
+					return null;
+				}
+			},
+			async () => ({ kind: "blocked", reason: "network-security" }),
+		);
+		assert.strictEqual(result?.ok, false);
+		assert.ok(/anti-bot|blocked/i.test(result?.error ?? ""));
+		assert.ok(
+			/CDP read lane was also blocked \(network-security\)/.test(
+				result?.error ?? "",
+			),
+			`error should append the CDP block. got: ${result?.error}`,
+		);
+	} finally {
+		restore();
+	}
 });
