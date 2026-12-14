@@ -168,9 +168,9 @@ export const lazyTools: LazyTool[] = [
 		name: "aio-webfetch",
 		label: "Web Fetch",
 		description:
-			"Fetch URL(s) and convert to markdown with anti-bot TLS fingerprinting (detects PDFs, GitHub repos, Next.js RSC). Full content is ALWAYS saved to disk + cached; these controls only change what is RETURNED to keep token use low.\n\nCommon patterns:\n- Fetch one page: aio-webfetch(url).\n- Focused answer from one page: aio-webfetch(url, query) — returns the top-k BM25-ranked chunks (with heading breadcrumbs) that answer the query, not the whole page.\n- Cited multi-source answer: aio-webfetch(urls:[...], query) — pools chunks from ALL pages, ranks them, and returns the top-k each labeled with its source URL + heading (verifiable cited retrieval, not a generated answer).\n- One document from many pages: aio-webfetch(urls:[...], compile) — compiles the batch into a single markdown package.\n\nOutput controls:\n- outline:true — ~50-token heading outline (the page's shape) instead of the body.\n- budgetTokens — HARD output ceiling; guarantees the returned text fits N tokens (heading skeleton preserved).\n- format — markdown (default, saved to disk) | html | text | json | raw (in-memory).\n- summarize:true — OPT-IN AI summary for long content. Off by default: long content returns the frugal outline+largest-section preview instead (cheaper, lossless). Full content is saved either way.\n\nThree output-limit knobs (pick one): prune = score-based relevance pruning to a token budget (drops low-value sections, query-aware); budgetTokens = hard output ceiling (guaranteed fit); max_length = raw character window (pagination with start_index).\n\nAdvanced (rarely needed): mode/browser/os/proxy (fetch tuning), chunks/maxTokens/overlapTokens/topChunks (RAG), start_index/max_length (pagination), bypass/bypassStrategies (opt-in paywall bypass), cacheTtlSeconds, interactive, localCheck, diff, tinyfish (use TinyFish Fetch API instead of the normal pipeline).",
+			"Fetch URL(s) to markdown with anti-bot TLS fingerprinting (PDFs/GitHub/RSC handled). Full content ALWAYS saved + cached; controls below only shape what is RETURNED.\n\nPatterns: aio-webfetch(url) · (url, query) = top-k BM25 answer chunks · (urls:[…], query) = cited multi-source answer (chunks labeled per source) · (urls:[…], compile) = one combined document.\n\nOutput controls: outline:true (~50-token heading outline) · budgetTokens (hard ceiling, skeleton preserved) · prune (score-based body pruning, soft) · format markdown (default, saved) | html | text | json | raw (in-memory) · summarize:true (opt-in lossy AI summary; default is lossless frugal preview).\n\nAdvanced: mode/browser/os/proxy, chunks/maxTokens/overlapTokens/topChunks (RAG), start_index/max_length (pagination), bypass/bypassStrategies, cacheTtlSeconds, interactive, localCheck, diff, tinyfish/firecrawl/parallel (external fetch APIs).", 
 		promptSnippet:
-			"aio-webfetch(url|urls, query?, outline?, budgetTokens?, summarize?, compile?, format?, prune?, topChunks?, …): fetch URL(s) with anti-bot TLS fingerprinting + defuddle extraction. Full content always saved to disk + cached. `url` accepts a string OR an array; `urls` is the array form. `query` alone → single-page answer mode (top-k BM25 chunks w/ breadcrumbs); `urls:[…]+query` → cited multi-source answer (top-k chunks each labeled with its source URL). `outline:true` → ~50-token heading outline. `summarize:true` → opt-in AI summary (off by default; long content otherwise gets the frugal outline+largest-section preview). `format=html|text|json|raw` for an in-memory body. Use the read tool on the saved path for full text.",
+			"aio-webfetch(url|urls, query?, outline?, budgetTokens?, summarize?, compile?, format?, prune?, …): fetch URL(s) to markdown (TLS fingerprinting + extraction); full content always saved + cached. query alone → BM25 answer chunks; urls+query → cited multi-source answer. Read the saved file for full text.",
 		promptGuidelines: [
 			"Use aio-webfetch when the user wants to retrieve specific webpage(s), article(s), or file(s).",
 			"Use aio-webpull when the user wants to download an entire site or docs collection.",
@@ -195,7 +195,7 @@ export const lazyTools: LazyTool[] = [
 				"Output file path under temp for single url (default: auto-derived from URL).",
 			),
 			mode: string(
-				"Scrape mode: auto (default), fast, fingerprint, or browser. Auto escalates from fast → fingerprint → browser when bot protection is detected.",
+				"Scrape mode: auto (default, escalates on bot protection), fast, fingerprint, or browser.",
 			),
 			browser: string(
 				"Browser profile for TLS fingerprinting. Default: chrome_145.",
@@ -209,10 +209,10 @@ export const lazyTools: LazyTool[] = [
 			),
 			compile: boolean("Compile batch results into a single markdown package."),
 			prune: number(
-				"Prune the markdown BODY to a token budget (e.g. 3000). Applies to format: markdown (the default); html/text/json/raw are returned untrimmed, since truncating a raw document mid-structure yields an unusable artifact. This bounds the page content only — the status label, title/URL/format header and any footer are added on top, so the whole returned answer can exceed this number. Use `budgetTokens` when you need a hard ceiling on everything handed back. The saved file and the content cache always keep the full unpruned body.",
+				"Prune the markdown body to a token budget (e.g. 3000), query-aware when `query` is set. Markdown only; header/footer are added on top so the whole answer can exceed this — use `budgetTokens` for a hard ceiling. Full body always cached.",
 			),
 			query: string(
-				"Relevance query for answer mode or query-aware pruning. When set without `prune`, activates answer mode: the page is chunked and only the top-k most relevant chunks (scored by BM25) are returned — ordered by document position with heading breadcrumbs. The full content is still cached so aio-webcontent can retrieve it by URL. When used with `prune`, keeps sections most relevant to this query during pruning.",
+				"Answer-mode query: without `prune`, returns only the top-k BM25 chunks with heading breadcrumbs; with `prune`, keeps the most relevant sections. Full content stays cached for aio-webcontent.",
 			),
 			topChunks: number(
 				"Maximum number of top-scoring chunks to return in answer mode. Default 5. Min 1.",
@@ -228,20 +228,20 @@ export const lazyTools: LazyTool[] = [
 				"Maximum characters to return (default: unlimited). Use with start_index for pagination.",
 			),
 			bypass: boolean(
-				"Enable paywall bypass. If the fetched content looks paywalled, retry using a chain of strategies (Googlebot UA, archive.org Wayback, Playwright with paywall JS blocked) until one succeeds. Falls back gracefully if no strategy works.",
+				"Opt-in paywall bypass: on a paywall-detected page, try the strategy chain (archive, bot UAs, block_js, …) until one succeeds.",
 			),
 			bypassStrategies: array(
 				string(),
-				"Override the bypass strategy chain. Valid values: ua:googlebot, ua:bingbot, ua:facebookbot, referer:google, block_js, archive, archive_first, cookies. Default is site-specific.",
+				"Override the bypass chain. Values: ua:googlebot, ua:bingbot, ua:facebookbot, referer:google, block_js, archive, archive_first, cookies.",
 			),
 			format: string(
-				"Output format. Default: markdown. Use html for raw HTML, text for plain text extraction, json for structured metadata + body, or raw for the full HTTP response object.",
+				"Output format (default markdown): html = raw HTML, text = plain text, json = metadata + body, raw = full HTTP response.",
 				{
 					default: "markdown",
 				},
 			),
 			chunks: boolean(
-				"Return paragraph-bounded chunks alongside the full markdown. Useful for RAG workflows. Only applies to format: markdown (other formats return in-memory body; chunk those yourself).",
+				"Return paragraph-bounded RAG chunks alongside the markdown (markdown format only).",
 			),
 			maxTokens: number(
 				"Max tokens per chunk. Default 512. Only used when chunks: true. Min 1.",
@@ -254,31 +254,31 @@ export const lazyTools: LazyTool[] = [
 				},
 			),
 			budgetTokens: number(
-				"Hard token budget for the content returned to the agent. Applies to format: markdown (the default); html/text/json/raw return the body untrimmed by design, since truncating a raw document mid-structure yields an unusable artifact. When set, the output is guaranteed to fit within this many tokens — heading structure is preserved, lowest-value sections drop first, and a footer notes omitted sections. If the identifying header alone cannot fit, the body keeps its share and the answer states the overflow rather than returning a header with none of the page. With `chunks: true` the chunk surface is capped to the same budget; chunk overlap is re-added after splitting, so bounding the source alone is not enough. A fully accounted allocation across every returned surface is not yet implemented - see issue #170. Full content is always cached before trimming. Min 100.",
+				"Hard token ceiling on everything returned (heading skeleton preserved, omitted sections noted in a footer). Markdown only; other formats return untrimmed. Full content always cached. Min 100.",
 				{
 					minimum: 100,
 				},
 			),
 			diff: boolean(
-				"When true and a previous version of the URL is cached, fetch fresh content and return a section-level diff instead of the full page. A 304 or unchanged body reports no changes; without a baseline, falls back to a normal fetch.",
+				"Return only sections changed since the cached copy (fresh fetch, section-level diff; falls back to a normal fetch without a baseline).",
 			),
 			localCheck: boolean(
-				"Opt-in local-knowledge pre-check. Before the live fetch, search a pulled corpus for related content. Default (absent) leaves the fetch unchanged.",
+				"Opt-in: search pulled corpora for this host before fetching; surfaces matches, never blocks.",
 			),
 			outline: boolean(
-				"Opt-in outline/TOC mode. Return only a compact heading outline instead of the body while keeping the full content cached. Applies to format: markdown.",
+				"Return only a compact heading outline (~50 tokens) instead of the body; full content stays cached. Markdown only.",
 			),
 			summarize: boolean(
-				"Opt-in AI summarization for long content via Google AI Mode. Default false: long content returns the frugal outline + largest-section preview instead. The full content is always saved and cached.",
+				"Opt-in AI summary for long content (lossy). Default off: frugal outline + largest-section preview instead.",
 			),
 			tinyfish: boolean(
-				"Use TinyFish Fetch API instead of the normal extraction pipeline. Requires TINYFISH_API_KEY in ~/.piwebaio/config, ~/.piwebaio/.env, or env var. TinyFish handles JS rendering and anti-bot protection server-side. Format maps: markdown (default), html, json.",
+				"Fetch via TinyFish API instead of the local pipeline (needs TINYFISH_API_KEY). Formats: markdown (default), html, json.",
 			),
 			firecrawl: boolean(
-				"Use Firecrawl Keyless Scrape API instead of the normal extraction pipeline. No API key needed — works out of the box. Free tier: 1,000 credits/month. Format maps: markdown (default), html.",
+				"Fetch via Firecrawl Keyless API (no key; 1,000 credits/month). Formats: markdown (default), html.",
 			),
 			parallel: boolean(
-				"Use Parallel Extract API instead of the normal extraction pipeline. Requires PARALLEL_API_KEY in ~/.piwebaio/config, ~/.piwebaio/.env, or env var. Handles JS pages and PDFs server-side. Returns markdown full content.",
+				"Fetch via Parallel Extract API (needs PARALLEL_API_KEY); JS-rendered markdown incl. PDFs.",
 			),
 		}),
 		load: async () => ({
