@@ -254,10 +254,32 @@ async function runVerticalSearchMode(
 			coverage: vertical.coverage,
 			backend: vertical.backend,
 			itemCount: vertical.items.length,
+			// The TUI renderer counts/renders `details.results` (same shape
+			// as the cross-engine path). Omitting it made every vertical
+			// search display "0 results" in the TUI while the markdown
+			// content listed real items (2026-12-14).
+			results: vertical.items.map((item) => ({
+				title: item.title,
+				url: item.url,
+				snippet: item.snippet,
+				domain:
+					typeof item.meta?.domain === "string"
+						? item.meta.domain
+						: hostnameOf(item.url),
+			})),
 			caveat: vertical.caveat,
 			error: vertical.error,
 		},
 	};
+}
+
+/** Best-effort hostname for TUI rows; "" when the URL does not parse. */
+function hostnameOf(url: string): string {
+	try {
+		return new URL(url).hostname;
+	} catch {
+		return "";
+	}
 }
 
 export function registerWebsearchTool(
@@ -1228,7 +1250,9 @@ export function registerWebsearchTool(
 					timedOut: details.timedOut === true,
 					engineNotes: details.engineStatus
 						? engineStatusNotes(details.engineStatus)
-						: [],
+						: [details.caveat, details.error].filter(
+								(x): x is string => typeof x === "string" && x.length > 0,
+							),
 					results: details.results,
 				},
 				options.expanded === true,
