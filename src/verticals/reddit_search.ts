@@ -4,16 +4,14 @@
 // Activated automatically when the shared Chrome CDP instance is available.
 
 import {
-	getCdpWsUrl,
+	resolveCdpWsUrl,
 	CDPClient,
 	evalInMainContext,
 	clearMainContext,
 	cdpIsAvailable,
 } from "./_cdp-shared.ts";
-import { existsSync } from "fs";
-import { join } from "path";
-import { chromeProfileDir } from "../chrome-profile.ts";
 import { randomInt } from "crypto";
+import { STEALTH_SCRIPT } from "#stealth-script";
 
 /** Page navigation timeout */
 const CDP_NAV_TIMEOUT_MS = 30_000;
@@ -178,26 +176,37 @@ export function isRedditBlocked(value: unknown): boolean {
 	return value === true;
 }
 
-function buildBlockDetector(): string {
+/**
+ * Why Reddit refused the page, in one token. The block shapes are different
+ * answers with different remedies — a network-security (IP) block is not
+ * cured by signing in, a login wall usually is — so the reason is surfaced
+ * in the error instead of one generic "verification/block page" string.
+ * Observed live 2026-12-14: www.reddit.com/search redirects to a
+ * `js_challenge=1` URL and serves "You've been blocked by network security";
+ * old.reddit.com redirects to /login (reason=lor2) for logged-out profiles.
+ */
+export function buildBlockReason(): string {
 	return String.raw`
     (function() {
+      var href = location.href || '';
+      if (href.indexOf('js_challenge') !== -1) return 'network-security';
+      if (href.indexOf('/login') !== -1) return 'login-required';
       var body = document.body ? document.body.innerText.toLowerCase() : '';
-      var blockIndicators = [
-        'blocked by network security',
-        'please wait while we verify',
-        'captcha',
-        'cloudflare',
-        'access denied',
-        'forbidden',
-        'rate limit',
-        'too many requests'
-      ];
-      for (var i = 0; i < blockIndicators.length; i++) {
-        if (body.indexOf(blockIndicators[i]) !== -1) return true;
-      }
-      return false;
+      if (body.indexOf('blocked by network security') !== -1) return 'network-security';
+      if (body.indexOf('please wait while we verify') !== -1 ||
+          body.indexOf('verifying your browser') !== -1) return 'verification';
+      if (body.indexOf('captcha') !== -1) return 'captcha';
+      if (body.indexOf('cloudflare') !== -1) return 'bot-check';
+      if (body.indexOf('access denied') !== -1 || body.indexOf('forbidden') !== -1) return 'access-denied';
+      if (body.indexOf('rate limit') !== -1 || body.indexOf('too many requests') !== -1) return 'rate-limited';
+      return '';
     })()
   `;
+}
+
+/** Normalize a Runtime.evaluate block-reason result to a token ("" = not blocked). */
+export function redditBlockReason(value: unknown): string {
+	return typeof value === "string" ? value : "";
 }
 
 /**
@@ -244,17 +253,14 @@ export async function searchReddit(
 	const startTime = Date.now();
 	if (redditDeadlineExpired(options))
 		return redditTimeoutResult(query, startTime);
-	// Quick liveness probe — confirm Chrome is actually responding
-	const portPath = join(
-		process.env.CDP_PROFILE_DIR || chromeProfileDir(),
-		"DevToolsActivePort",
-	);
-	if (!existsSync(portPath)) return null;
+	// Quick liveness probe — confirm Chrome is actually responding. No-arg
+	// cdpIsAvailable also covers the port-file-missing case via
+	// identity-verified discovery (see _cdp-shared.ts).
 	try {
 		// Liveness probe raced against the response budget so a hung probe cannot
 		// outlive aio-websearch (#97).
 		const alive = await Promise.race([
-			cdpIsAvailable(portPath),
+			cdpIsAvailable(),
 			new Promise<false>((resolve) => {
 				const t = setTimeout(
 					() => resolve(false),
@@ -275,7 +281,7 @@ export async function searchReddit(
 	try {
 		if (redditDeadlineExpired(options))
 			return redditTimeoutResult(query, startTime);
-		const wsUrl = getCdpWsUrl();
+		const wsUrl = await resolveCdpWsUrl();
 		cdp = new CDPClient(wsUrl);
 		await cdp.connect(redditRemainingMs(options, 5_000));
 
@@ -331,6 +337,22 @@ export async function searchReddit(
 		if (!sessionId) throw new Error("CDP target setup returned no session id");
 		await sendBounded(cdp, options, "Page.enable", {}, sessionId);
 
+		// Shared anti-detection patches, registered BEFORE navigation so they
+		// run on the new document. This lane previously sent none, while the
+		// Playwright lane (fetch.ts applyStealth) and the CDP extractors
+		// (extractors/common.mjs) both inject the same script — the Reddit
+		// lane was the only unstealthed browser consumer. Best-effort, like
+		// fetch.ts: a failed registration must never break the search.
+		if (STEALTH_SCRIPT) {
+			await sendBounded(
+				cdp,
+				options,
+				"Page.addScriptToEvaluateOnNewDocument",
+				{ source: STEALTH_SCRIPT },
+				sessionId,
+			).catch(() => {});
+		}
+
 		// Navigate to Reddit search. Cancel the competing event wait on every
 		// navigation exit, including a failed Page.navigate command.
 		const searchUrl = `https://www.reddit.com/search?q=${encodeURIComponent(query)}&sort=relevance`;
@@ -385,17 +407,21 @@ export async function searchReddit(
 			cdp,
 			options,
 			"Runtime.evaluate",
-			{ expression: buildBlockDetector(), returnByValue: true },
+			{ expression: buildBlockReason(), returnByValue: true },
 			sessionId,
 		);
-		if (isRedditBlocked(blocked.result.value)) {
+		const blockReason = redditBlockReason(blocked.result.value);
+		if (blockReason) {
 			return {
 				ok: false,
 				query,
 				count: 0,
 				results: [],
 				elapsed: Date.now() - startTime,
-				error: "Reddit returned a verification/block page",
+				error:
+					blockReason === "login-required"
+						? "Reddit requires login for search (login-required): sign in to Reddit in the dedicated Chrome profile, or use the subreddit archive fallback"
+						: `Reddit returned a verification/block page (${blockReason})`,
 			};
 		}
 

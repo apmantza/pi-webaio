@@ -2,34 +2,201 @@
 // Extracted from src/verticals/reddit.ts so both the fetch vertical
 // and the search tool can share one implementation.
 
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, readdirSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
-import { chromeProfileDir } from "../chrome-profile.ts";
+import { resolveCdpProfileDir } from "../chrome-profile.ts";
 import http from "http";
 
 /** CDP connection timeout */
 const CDP_CONNECT_TIMEOUT_MS = 5_000;
 
+function portFileWsUrl(p: string): string {
+	const lines = readFileSync(p, "utf8").trim().split("\n");
+	return `ws://localhost:${lines[0]}${lines[1]}`;
+}
+
 /** Resolve the WebSocket URL for the dedicated Chrome instance. */
 export function getCdpWsUrl(): string {
-	const profileDir =
-		process.env.CDP_PROFILE_DIR || chromeProfileDir();
+	const profileDir = resolveCdpProfileDir();
 	const p = join(profileDir, "DevToolsActivePort");
 	if (!existsSync(p)) {
 		throw new Error(
 			`DevToolsActivePort not found at ${p}. Run: node bin/launch.mjs`,
 		);
 	}
-	const lines = readFileSync(p, "utf8").trim().split("\n");
-	return `ws://localhost:${lines[0]}${lines[1]}`;
+	return portFileWsUrl(p);
+}
+
+/** Pid file written by bin/launch.mjs (same resolution as its STATE_DIR). */
+export function greedyChromePidFile(): string {
+	const override = process.env.GREEDYSEARCH_STATE_DIR?.trim();
+	return join(override || tmpdir(), "greedysearch-chrome.pid");
+}
+
+/**
+ * Chrome's debugging port iff its cmdline proves it runs OUR profile dir.
+ * Pure so the identity rule is unit-testable without a browser. Returns null
+ * for a foreign profile, a missing port flag, or an unreadable cmdline.
+ */
+export function cdpPortFromChromeCmdline(
+	cmdline: string | null,
+	profileDir: string,
+): number | null {
+	if (!cmdline || !cmdline.includes(profileDir)) return null;
+	const match = cmdline
+		.replace(/\0/g, " ")
+		.match(/--remote-debugging-port=(\d+)/);
+	if (!match) return null;
+	const port = Number.parseInt(match[1]!, 10);
+	return Number.isInteger(port) && port > 0 ? port : null;
+}
+
+function readPidCmdline(pid: number): string | null {
+	try {
+		// Linux /proc only; elsewhere this returns null and discovery stays
+		// off (fail closed to the port-file path, never guess a Chrome).
+		const raw = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+		const trimmed = raw.trim();
+		return trimmed ? trimmed : null;
+	} catch {
+		return null;
+	}
+}
+
+function fetchDebuggerWsUrl(port: number): Promise<string | null> {
+	return new Promise((resolve) => {
+		let settled = false;
+		const finish = (value: string | null) => {
+			if (settled) return;
+			settled = true;
+			resolve(value);
+		};
+		const req = http.get(
+			`http://localhost:${port}/json/version`,
+			(res) => {
+				if (res.statusCode !== 200) {
+					res.resume();
+					finish(null);
+					return;
+				}
+				let body = "";
+				res.setEncoding("utf8");
+				res.on("data", (chunk) => {
+					body += chunk;
+					if (body.length > 65_536) {
+						res.destroy();
+						finish(null);
+					}
+				});
+				res.on("end", () => {
+					try {
+						const parsed = JSON.parse(body) as Record<string, unknown>;
+						finish(
+							typeof parsed.webSocketDebuggerUrl === "string"
+								? parsed.webSocketDebuggerUrl
+								: null,
+						);
+					} catch {
+						finish(null);
+					}
+				});
+				res.on("error", () => finish(null));
+			},
+		);
+		req.on("error", () => finish(null));
+		req.setTimeout(3_000, () => {
+			req.destroy();
+			finish(null);
+		});
+	});
+}
+
+/**
+ * Identity-verified fallback discovery for when the port file is gone but
+ * our Chrome is alive (observed 2026-12-14: DevToolsActivePort deleted
+ * from the profile dir while the dedicated Chrome kept serving on 9222,
+ * so every port-file consumer reported "not running"). Mirrors
+ * bin/launch.mjs isRunning validation READ-ONLY: pid file → /proc cmdline
+ * must contain our profile dir → only then is that Chrome's HTTP
+ * /json/version trusted. A foreign Chrome on the same port is never
+ * adopted, and nothing is ever killed from here.
+ */
+/**
+ * /proc scan for a Chrome running our profile dir. Covers the observed
+ * stale-pid-file state (pid record dead, browser alive under a different
+ * pid), where pid-file discovery alone fails closed forever. Linux-only;
+ * elsewhere /proc is absent and this returns null.
+ */
+function findChromePortByProcScan(profileDir: string): number | null {
+	let entries: string[];
+	try {
+		entries = readdirSync("/proc");
+	} catch {
+		return null;
+	}
+	for (const entry of entries) {
+		if (!/^\d+$/.test(entry)) continue;
+		const port = cdpPortFromChromeCmdline(
+			readPidCmdline(Number.parseInt(entry, 10)),
+			profileDir,
+		);
+		if (port) return port;
+	}
+	return null;
+}
+
+export async function discoverCdpWsUrl(
+	profileDir: string = resolveCdpProfileDir(),
+): Promise<string | null> {
+	try {
+		let port: number | null = null;
+		try {
+			const pid = Number.parseInt(
+				readFileSync(greedyChromePidFile(), "utf8").trim(),
+				10,
+			);
+			if (pid && !Number.isNaN(pid)) {
+				port = cdpPortFromChromeCmdline(readPidCmdline(pid), profileDir);
+			}
+		} catch {
+			port = null;
+		}
+		port ??= findChromePortByProcScan(profileDir);
+		if (!port) return null;
+		return await fetchDebuggerWsUrl(port);
+	} catch {
+		return null;
+	}
+}
+
+/** Port file first; identity-verified HTTP discovery second. */
+export async function resolveCdpWsUrl(): Promise<string> {
+	const profileDir = resolveCdpProfileDir();
+	const p = join(profileDir, "DevToolsActivePort");
+	if (existsSync(p)) {
+		try {
+			return portFileWsUrl(p);
+		} catch {
+			// Torn/stale port file: fall through to discovery.
+		}
+	}
+	const discovered = await discoverCdpWsUrl(profileDir);
+	if (discovered) return discovered;
+	throw new Error(
+		`DevToolsActivePort not found at ${p} and no identity-verified Chrome responded. Run: node bin/launch.mjs`,
+	);
 }
 
 /** Quick liveness probe — returns true if Chrome responds on the port. */
 export async function cdpIsAvailable(portPath?: string): Promise<boolean> {
-	const profileDir =
-		process.env.CDP_PROFILE_DIR || chromeProfileDir();
-	const p = portPath || join(profileDir, "DevToolsActivePort");
-	if (!existsSync(p)) return false;
+	const p =
+		portPath || join(resolveCdpProfileDir(), "DevToolsActivePort");
+	if (!existsSync(p)) {
+		// Port file gone but our Chrome may still be alive: identity-verified
+		// discovery is the only fallback (never probe a guessed port blind).
+		return (await discoverCdpWsUrl()) !== null;
+	}
 
 	try {
 		const lines = readFileSync(p, "utf8").trim().split("\n");

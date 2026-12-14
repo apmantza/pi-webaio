@@ -22,6 +22,7 @@
 //   relative or garbage → throws. Fail closed: a half-applied override
 //     would point children at a directory Chrome was not launched with.
 import { isAbsolute, join } from "node:path";
+import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 
 /** The env var enabling the opt-in persistent profile (issue #127). */
@@ -34,8 +35,7 @@ function defaultChromeProfileDir(): string {
 
 export function chromeProfileDir(
 	env: Record<string, string | undefined> = process.env,
-): string {
-	const override = env[CHROME_PROFILE_DIR_ENV];
+): string {	const override = env[CHROME_PROFILE_DIR_ENV];
 	if (override === undefined) return defaultChromeProfileDir();
 	let candidate = override.trim();
 	if (candidate === "") return defaultChromeProfileDir();
@@ -52,4 +52,44 @@ export function chromeProfileDir(
 		);
 	}
 	return candidate;
+}
+
+/**
+ * Resolve the CDP profile directory that actually has a live debug port.
+ *
+ * Two variables describe the same directory: the project's own opt-in override
+ * (`PI_WEBAIO_CHROME_PROFILE_DIR`, issue #127) and the legacy `CDP_PROFILE_DIR`
+ * a host extension hands down. Every CDP consumer used to write
+ * `process.env.CDP_PROFILE_DIR || chromeProfileDir()` — a fixed precedence that
+ * silently shadows whichever profile Chrome is really running under. Observed
+ * 2026-12-14: an inherited `CDP_PROFILE_DIR=/tmp/greedysearch-chrome-profile`
+ * pointed at a stale directory while the live Chrome used the project profile,
+ * so the Reddit lane reported "CDP lane not running" with Chrome up and serving.
+ *
+ * Resolution order:
+ *   1. any candidate whose `DevToolsActivePort` exists — the only durable signal
+ *      that Chrome is actually listening there;
+ *   2. otherwise the explicit project override (a deliberate opt-in outranks an
+ *      inherited generic variable), then the legacy variable, then the default.
+ *
+ * `hasPort` is injectable so the precedence is testable without a live Chrome.
+ */
+export function resolveCdpProfileDir(
+	env: Record<string, string | undefined> = process.env,
+	hasPort: (dir: string) => boolean = (dir) =>
+		existsSync(join(dir, "DevToolsActivePort")),
+): string {
+	const explicitOverride = env[CHROME_PROFILE_DIR_ENV]?.trim()
+		? chromeProfileDir(env)
+		: undefined;
+	const legacy = env.CDP_PROFILE_DIR?.trim() || undefined;
+
+	const candidates: string[] = [];
+	for (const dir of [explicitOverride, legacy, chromeProfileDir(env)]) {
+		if (dir && !candidates.includes(dir)) candidates.push(dir);
+	}
+	for (const dir of candidates) {
+		if (hasPort(dir)) return dir;
+	}
+	return explicitOverride ?? legacy ?? chromeProfileDir(env);
 }
