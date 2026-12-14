@@ -94,7 +94,7 @@ function array(items: JsonSchema, description?: string): JsonSchema {
 
 const gogglesSchema: JsonSchema = {
 	description:
-		"Optional rerank profile applied additively on top of normal ranking. Pass a built-in preset name ('docs-first', 'research', 'news-balanced'), a path to JSON rules, an inline JSON string, or a rules object.",
+		"Rerank preset (docs-first|research|news-balanced), rules path, or inline rules.",
 	anyOf: [
 		string(),
 		{
@@ -107,12 +107,12 @@ const gogglesSchema: JsonSchema = {
 const routeSchema = schema(
 	{
 		pattern: string(
-			"URL pattern: path string, glob (*/docs/*), or regex (/^\\/api\\//).",
+			"Pattern: substring, glob (*/docs/*), or regex.",
 		),
-		mode: string("Fetcher mode: fast, fingerprint, browser, or auto."),
+		mode: string("Fetcher mode override."),
 		extractor: string("Vertical extractor name (e.g. npm, pypi, wikipedia)."),
-		browser: string("Browser profile override for this route."),
-		os: string("OS profile override for this route."),
+		browser: string("Browser override."),
+		os: string("OS override."),
 	},
 	["pattern"],
 );
@@ -145,11 +145,11 @@ export const lazyTools: LazyTool[] = [
 					{ enum: ["github", "reddit", "x"] },
 				),
 				type: string(
-					'Result shape: "repositories" (default), "issues", or "code" for source:"github"; "posts" for source:"x".',
+					'Shape: repositories (default) | issues | code for github; posts for x.',
 					{ enum: ["repositories", "issues", "code", "posts"] },
 				),
 				subreddit: string(
-					'Subreddit scope for source:"reddit" (with or without r/). Enables the keyless Arctic Shift archive fallback when the Chrome CDP lane is unavailable or blocked; the archive is subreddit-scoped, may lag live Reddit, and reports partial coverage.',
+					'Reddit scope (source:"reddit", with/without r/); enables Arctic Shift archive fallback when CDP is down/blocked (partial).',
 				),
 				compact: boolean("Return one compact line per result.", { default: false }),
 				prefetch: {
@@ -168,16 +168,15 @@ export const lazyTools: LazyTool[] = [
 		name: "aio-webfetch",
 		label: "Web Fetch",
 		description:
-			"Fetch URL(s) to markdown with anti-bot TLS fingerprinting (PDFs/GitHub/RSC handled). Full content ALWAYS saved + cached; controls below only shape what is RETURNED.\n\nPatterns: aio-webfetch(url) · (url, query) = top-k BM25 answer chunks · (urls:[…], query) = cited multi-source answer (chunks labeled per source) · (urls:[…], compile) = one combined document.\n\nOutput controls: outline:true (~50-token heading outline) · budgetTokens (hard ceiling, skeleton preserved) · prune (score-based body pruning, soft) · format markdown (default, saved) | html | text | json | raw (in-memory) · summarize:true (opt-in lossy AI summary; default is lossless frugal preview).\n\nAdvanced: mode/browser/os/proxy, chunks/maxTokens/overlapTokens/topChunks (RAG), start_index/max_length (pagination), bypass/bypassStrategies, cacheTtlSeconds, interactive, localCheck, diff, tinyfish/firecrawl/parallel (external fetch APIs).", 
+			"Fetch URL(s) to markdown (TLS fingerprinting; PDFs/GitHub/RSC handled); full content always saved + cached — controls shape only what's returned. Patterns: (url) · (url, query) BM25 answer chunks · (urls, query) cited multi-source answer · (urls, compile) one document. Controls: outline, budgetTokens (hard cap), prune (soft), format markdown|html|text|json|raw, summarize (opt-in lossy). Advanced: mode/browser/os/proxy, chunks/RAG params, start_index/max_length, bypass, cacheTtlSeconds, interactive, localCheck, diff, tinyfish/firecrawl/parallel.", 
 		promptSnippet:
-			"aio-webfetch(url|urls, query?, outline?, budgetTokens?, summarize?, compile?, format?, prune?, …): fetch URL(s) to markdown (TLS fingerprinting + extraction); full content always saved + cached. query alone → BM25 answer chunks; urls+query → cited multi-source answer. Read the saved file for full text.",
+			"aio-webfetch(url|urls, query?, outline?, budgetTokens?, compile?, format?, …): fetch to markdown, always cached. query → BM25 answer chunks; urls+query → cited answer. Read saved file for full text.",
 		promptGuidelines: [
 			"Use aio-webfetch when the user wants to retrieve specific webpage(s), article(s), or file(s).",
 			"Use aio-webpull when the user wants to download an entire site or docs collection.",
 			"After aio-webfetch completes, use the built-in read tool to inspect the generated markdown file(s).",
-			"Pass `urls: [...]` (or `url` with an array) to fetch multiple pages in parallel — returns per-item progress in the TUI.",
-			"For a question answered by several pages, pass `urls:[...]` WITH `query` to get a cited multi-source answer (each chunk labeled with its source URL).",
-			"AI summarization is opt-in: pass `summarize: true` only when you actually want a lossy summary; otherwise the frugal preview / outline is cheaper and lossless.",
+			"Pass `urls:[...]` (or `url` as an array) for parallel multi-fetch; add `query` for a cited multi-source answer.",
+			"`summarize:true` only when a lossy AI summary is wanted; the default preview/outline is lossless.",
 		],
 		needsUserExtractors: true,
 		needsCache: true,
@@ -185,100 +184,92 @@ export const lazyTools: LazyTool[] = [
 			url: {
 				anyOf: [string(), array(string())],
 				description:
-					"URL to fetch. Accepts a single URL string OR an array of URL strings (additive — `urls` still works and takes precedence if both are given).",
+					"URL(s) to fetch; string or array. `urls` wins when both given.",
 			},
 			urls: array(
 				string(),
-				"Multiple URLs to fetch in parallel. Takes precedence over `url` if both are given.",
+				"URLs fetched in parallel (precedence over `url`).",
 			),
-			out: string(
-				"Output file path under temp for single url (default: auto-derived from URL).",
-			),
+			out: string("Output path under temp (single URL; default auto-derived)."),
 			mode: string(
 				"Scrape mode: auto (default, escalates on bot protection), fast, fingerprint, or browser.",
 			),
 			browser: string(
-				"Browser profile for TLS fingerprinting. Default: chrome_145.",
+				"TLS fingerprint browser profile (default chrome_145).",
 			),
-			os: string("OS profile for fingerprinting. Default: windows."),
+			os: string("Fingerprint OS (default windows)."),
 			proxy: string(
-				"Proxy URL (e.g. http://user:pass@host:port or socks5://host:port).",
+				"Proxy URL (http/https/socks5).",
 			),
-			cacheTtlSeconds: number(
-				"Opt-in cache TTL in seconds. Omit for fresh fetches.",
-			),
-			compile: boolean("Compile batch results into a single markdown package."),
+			cacheTtlSeconds: number("Cache TTL seconds; omit for fresh."),
+			compile: boolean("Merge batch into one markdown package."),
 			prune: number(
-				"Prune the markdown body to a token budget (e.g. 3000), query-aware when `query` is set. Markdown only; header/footer are added on top so the whole answer can exceed this — use `budgetTokens` for a hard ceiling. Full body always cached.",
+				"Soft body token budget (markdown only; total can exceed it — budgetTokens is the hard cap). Query-aware with `query`; full body cached.",
 			),
 			query: string(
-				"Answer-mode query: without `prune`, returns only the top-k BM25 chunks with heading breadcrumbs; with `prune`, keeps the most relevant sections. Full content stays cached for aio-webcontent.",
+				"Without `prune`: answer mode (top-k BM25 chunks). With `prune`: relevance filter. Full content cached.",
 			),
 			topChunks: number(
-				"Maximum number of top-scoring chunks to return in answer mode. Default 5. Min 1.",
+				"Answer-mode chunk cap (default 5, min 1).",
 				{
 					minimum: 1,
 				},
 			),
-			interactive: boolean("Extract interactive elements as numbered refs."),
-			start_index: number(
-				"Return content starting from this character index (0-based). Use with max_length for pagination.",
-			),
-			max_length: number(
-				"Maximum characters to return (default: unlimited). Use with start_index for pagination.",
-			),
+			interactive: boolean("List interactive elements as numbered refs."),
+			start_index: number("Char offset to start from (with max_length)."),
+			max_length: number("Max chars to return (default unlimited)."),
 			bypass: boolean(
-				"Opt-in paywall bypass: on a paywall-detected page, try the strategy chain (archive, bot UAs, block_js, …) until one succeeds.",
+				"Opt-in paywall bypass chain on paywall-detected pages.",
 			),
 			bypassStrategies: array(
 				string(),
 				"Override the bypass chain. Values: ua:googlebot, ua:bingbot, ua:facebookbot, referer:google, block_js, archive, archive_first, cookies.",
 			),
 			format: string(
-				"Output format (default markdown): html = raw HTML, text = plain text, json = metadata + body, raw = full HTTP response.",
+				"markdown (default) | html | text | json | raw.",
 				{
 					default: "markdown",
 				},
 			),
 			chunks: boolean(
-				"Return paragraph-bounded RAG chunks alongside the markdown (markdown format only).",
+				"Also return RAG chunks (markdown only).",
 			),
 			maxTokens: number(
-				"Max tokens per chunk. Default 512. Only used when chunks: true. Min 1.",
+				"Chunk size cap when chunks:true (default 512).",
 				{ minimum: 1 },
 			),
 			overlapTokens: number(
-				"Tokens of tail-overlap from the previous chunk prepended to each chunk after the first. Default 50. Min 0.",
+				"Chunk overlap tokens (default 50).",
 				{
 					minimum: 0,
 				},
 			),
 			budgetTokens: number(
-				"Hard token ceiling on everything returned (heading skeleton preserved, omitted sections noted in a footer). Markdown only; other formats return untrimmed. Full content always cached. Min 100.",
+				"Hard cap on returned tokens (markdown only; skeleton preserved). Min 100.",
 				{
 					minimum: 100,
 				},
 			),
 			diff: boolean(
-				"Return only sections changed since the cached copy (fresh fetch, section-level diff; falls back to a normal fetch without a baseline).",
+				"Return only sections changed vs the cached copy.",
 			),
 			localCheck: boolean(
-				"Opt-in: search pulled corpora for this host before fetching; surfaces matches, never blocks.",
+				"Pre-check pulled corpora for this host; advisory only.",
 			),
 			outline: boolean(
-				"Return only a compact heading outline (~50 tokens) instead of the body; full content stays cached. Markdown only.",
+				"Heading outline only (~50 tok); full cached.",
 			),
 			summarize: boolean(
-				"Opt-in AI summary for long content (lossy). Default off: frugal outline + largest-section preview instead.",
+				"Lossy AI summary (opt-in; default off).",
 			),
 			tinyfish: boolean(
-				"Fetch via TinyFish API instead of the local pipeline (needs TINYFISH_API_KEY). Formats: markdown (default), html, json.",
+				"Via TinyFish API (needs TINYFISH_API_KEY): markdown|html|json.",
 			),
 			firecrawl: boolean(
-				"Fetch via Firecrawl Keyless API (no key; 1,000 credits/month). Formats: markdown (default), html.",
+				"Via Firecrawl Keyless (no key): markdown|html.",
 			),
 			parallel: boolean(
-				"Fetch via Parallel Extract API (needs PARALLEL_API_KEY); JS-rendered markdown incl. PDFs.",
+				"Via Parallel Extract API (needs PARALLEL_API_KEY): markdown.",
 			),
 		}),
 		load: async () => ({
@@ -341,7 +332,7 @@ export const lazyTools: LazyTool[] = [
 		name: "aio-webmap",
 		label: "Web Map",
 		description:
-			"Discovery-only tool — finds pages via robots.txt, sitemaps, navigation links, llms.txt, and crawling without fetching content. Returns structured URLs grouped by source. GitHub repo URLs return a full file tree + architecture signals + feature URLs (issues, PRs, releases, tags).",
+			"Discover a site's pages (sitemap/robots/nav/crawl; GitHub URLs get tree + feature URLs) without fetching content; URLs grouped by source.",
 		promptSnippet: "Discover pages on a website without fetching content",
 		promptGuidelines: [
 			"Use aio-webmap to discover all pages on a site before a full pull.",
@@ -356,9 +347,9 @@ export const lazyTools: LazyTool[] = [
 				),
 				max: number("Max URLs to discover (default: 100).", { default: 100 }),
 				browser: string(
-					"Browser profile for TLS fingerprinting. Default: chrome_145.",
+					"TLS fingerprint browser profile (default chrome_145).",
 				),
-				os: string("OS profile for fingerprinting. Default: windows."),
+				os: string("Fingerprint OS (default windows)."),
 			},
 			["url"],
 		),
@@ -375,8 +366,7 @@ export const lazyTools: LazyTool[] = [
 			"Pull a whole site into local markdown files (offline-queryable via aio-webquery). Discovers pages via sitemap, navigation links, or crawling; writes files preserving URL structure with YAML frontmatter, with anti-bot TLS fingerprinting. Common: url, max, out. Situational: compile (bundle into one context package), resume (checkpoint/resume, auto by default — pass false to force fresh), routes (per-URL-pattern fetcher routing), adaptive (survive element structure changes), bypass (opt-in paywall bypass). Advanced: mode/browser/os/proxy.",
 		promptSnippet: "Pull an entire website into local markdown files",
 		promptGuidelines: [
-			"Use aio-websearch when the user wants to find information online. Returns compact search results.",
-			"Use aio-webfetch when the user wants to download a specific URL or batch of URLs.",
+			"Use aio-webpull to download a whole site/docs collection into local markdown, offline-queryable via aio-webquery.",
 			"After aio-webpull completes, inspect the generated markdown files with the built-in read tool.",
 		],
 		parameters: schema(
@@ -387,32 +377,32 @@ export const lazyTools: LazyTool[] = [
 					default: 100,
 				}),
 				mode: string(
-					"Scrape mode: auto (default), fast, fingerprint, or browser. Auto escalates when bot protection is detected.",
+					"auto (default, escalates on bot walls) | fast | fingerprint | browser.",
 				),
 				browser: string(
-					"Browser profile for TLS fingerprinting. Default: chrome_145. Examples: chrome_145, firefox_147, safari_26, edge_145.",
+					"TLS fingerprint profile (default chrome_145; also firefox_147, safari_26, edge_145).",
 				),
 				os: string(
-					"OS profile for fingerprinting. Default: windows. Options: windows, macos, linux, android, ios.",
+					"Fingerprint OS (default windows; also macos, linux, android, ios).",
 				),
 				proxy: string(
-					"Proxy URL (e.g. http://user:pass@host:port or socks5://host:port).",
+					"Proxy URL (http/https/socks5).",
 				),
 				compile: boolean(
-					"Compile pulled pages into a single context package after completion.",
+					"Bundle pages into one context package.",
 				),
 				resume: boolean(
-					"Resume a previous pull from the output directory (default: auto-detect). Set to false to force a fresh pull.",
+					"Resume previous pull (default auto; false = fresh).",
 				),
 				routes: array(
 					routeSchema,
-					"Route definitions: URL pattern → fetcher mode/extractor. Evaluated in order, first match wins.",
+					"Pattern → mode/extractor routes, first match wins.",
 				),
 				adaptive: boolean(
-					"Enable adaptive content selectors to survive page redesigns (default: false).",
+					"Structural selectors that survive redesigns.",
 				),
 				bypass: boolean(
-					"Enable paywall bypass on every page in the pull. Uses the configured archive, bot-UA, block_js, and cookie strategies.",
+					"Paywall bypass chain on every page.",
 				),
 			},
 			["url"],
