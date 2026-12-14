@@ -16,7 +16,7 @@ import {
 } from "./user-loader.ts";
 // Matchers are tiny regexes — keep eager for fast findVerticalExtractor.
 // Extractors are heavy (API clients, parsers) — lazy via dynamic import
-// so cold `pi -p` pays ~0ms for the 21 verticals until a URL actually matches.
+// so cold `pi -p` pays ~0ms for the 22 verticals until a URL actually matches.
 import { matchesNpm } from "./npm.ts";
 import { matchesPyPI } from "./pypi.ts";
 import { matchesHackerNews } from "./hackernews.ts";
@@ -38,6 +38,7 @@ import { matchesNuGet } from "./nuget.ts";
 import { matchesGitLab } from "./gitlab.ts";
 import { matchesContext7 } from "./context7.ts";
 import { matchesDeepWiki } from "./deepwiki.ts";
+import { matchesTwitter } from "./twitter.ts";
 
 interface ExtractorMatch {
 	name: string;
@@ -110,6 +111,7 @@ const VERTICAL_EXTRACTORS: ExtractorMatch[] = [
 	{ name: "gitlab", matcher: matchesGitLab },
 	{ name: "context7", matcher: matchesContext7 },
 	{ name: "deepwiki", matcher: matchesDeepWiki },
+	{ name: "twitter", matcher: matchesTwitter },
 ];
 
 /**
@@ -259,6 +261,10 @@ export async function runVerticalExtractor(
 	if (matchesDeepWiki(url)) {
 		const { extractDeepWiki } = await import("./deepwiki.ts");
 		return extractDeepWiki(url);
+	}
+	if (matchesTwitter(url)) {
+		const { extractTwitter } = await import("./twitter.ts");
+		return extractTwitter(url, fetchJson);
 	}
 	return null;
 }

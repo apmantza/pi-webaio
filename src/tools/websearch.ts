@@ -35,6 +35,12 @@ import {
 	cdpAvailable as cdpAvailableGA,
 } from "../google-ai.ts";
 import { searchReddit } from "../verticals/reddit_search.ts";
+import {
+	runVerticalSearch,
+	renderVerticalSearchResults,
+	type VerticalSearchSource,
+	type VerticalSearchType,
+} from "../verticals/search-providers.ts";
 import type { SearchResult } from "../types.ts";
 import { triggerPrefetch, DEFAULT_PREFETCH_COUNT } from "../prefetch.ts";
 import {
@@ -95,6 +101,12 @@ type WebsearchDependencies = {
 	searchFirecrawl?: typeof searchFirecrawl;
 	searchTinyfish?: typeof searchTinyfish;
 	searchParallel?: typeof searchParallel;
+	/**
+	 * Vertical search providers (github/reddit/x). Injectable because two of the
+	 * three lanes are NETWORK calls: without this seam a test exercising
+	 * `source` would issue real GitHub/X requests.
+	 */
+	runVerticalSearch?: typeof runVerticalSearch;
 	/** Test/benchmark seam for the hard safety ceiling. Defaults to 7s. */
 	searchDeadlineMs?: number;
 	/** Test/benchmark seam for the public response target. Defaults to 3s. */
@@ -203,6 +215,51 @@ function waitForPromiseOrDeadline(
 	});
 }
 
+/**
+ * Execute `aio-websearch` in vertical-search mode (`source` set).
+ *
+ * Extracted so the main execute path gains a call rather than another branch,
+ * and so the provider injection seam stays an explicit argument.
+ */
+async function runVerticalSearchMode(
+	impl: typeof runVerticalSearch,
+	source: VerticalSearchSource,
+	query: string,
+	options: {
+		max: number;
+		type?: VerticalSearchType;
+		subreddit?: string;
+		compact: boolean;
+		signal?: AbortSignal;
+	},
+) {
+	const vertical = await impl(source, query, {
+		max: options.max,
+		type: options.type,
+		subreddit: options.subreddit,
+		signal: options.signal,
+	});
+	const text = renderVerticalSearchResults(vertical, {
+		compact: options.compact,
+		query,
+	});
+	return {
+		content: [{ type: "text" as const, text }],
+		details: {
+			query,
+			source,
+			type: options.type,
+			subreddit: options.subreddit,
+			ok: vertical.ok,
+			coverage: vertical.coverage,
+			backend: vertical.backend,
+			itemCount: vertical.items.length,
+			caveat: vertical.caveat,
+			error: vertical.error,
+		},
+	};
+}
+
 export function registerWebsearchTool(
 	pi: ExtensionAPI,
 	dependencies: WebsearchDependencies = {},
@@ -218,6 +275,8 @@ export function registerWebsearchTool(
 	const searchFirecrawlImpl = dependencies.searchFirecrawl ?? searchFirecrawl;
 	const searchTinyfishImpl = dependencies.searchTinyfish ?? searchTinyfish;
 	const searchParallelImpl = dependencies.searchParallel ?? searchParallel;
+	const runVerticalSearchImpl =
+		dependencies.runVerticalSearch ?? runVerticalSearch;
 	const searchDeadlineMs = Math.max(
 		1,
 		dependencies.searchDeadlineMs ?? SEARCH_DEADLINE_MS,
@@ -258,6 +317,28 @@ export function registerWebsearchTool(
 			const useGoogle = params.google ?? true;
 			const useReddit = params.reddit === true;
 			const compact = params.compact === true;
+
+			// Vertical search: a platform's own index instead of the open web.
+			// Returns before any Chrome/bonus-lane setup so `source` cannot inherit
+			// a browser dependency or budget it does not need.
+			if (params.source) {
+				return runVerticalSearchMode(
+					runVerticalSearchImpl,
+					params.source as VerticalSearchSource,
+					query,
+					{
+						max,
+						type: params.type as VerticalSearchType | undefined,
+						subreddit:
+							typeof params.subreddit === "string"
+								? params.subreddit
+								: undefined,
+						compact,
+						signal,
+					},
+				);
+			}
+
 			const startedAt = Date.now();
 			const searchDeadlineAt = startedAt + searchDeadlineMs;
 			const responseDeadlineAt = startedAt + responseTargetMs;
