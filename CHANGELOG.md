@@ -19,6 +19,30 @@ All notable changes to pi-webaio will be documented in this file.
   from the saved file, shared content cache, and diff baseline; hidden text also passes through the
   prompt-injection policy, and inline CSS `!important`/alpha/`clear` edge cases are handled.
 
+- **`aio-websearch`: keyless code search via `source:"grep.app"`.** Searches public
+  repository code through grep.app's API with no GitHub authentication. The query's
+  `repo:` and `language:`/`lang:` qualifiers are extracted and sent as grep.app facet
+  parameters (`f.repo` / `f.repo.pattern` / `f.lang`) instead of being left in the literal
+  code pattern, where grep.app would not match them. The API answers only through the
+  Chrome-fingerprinted `smartFetch` tier — a plain HTTP client receives HTTP 429 with a
+  bot-challenge body (live-probed 2026-12-14) — so the lane runs fingerprint-only
+  (`disableFallbacks: true`, `maxRetries: 0`) and reports challenge, HTTP, network and
+  malformed-payload failures as errors rather than empty results. It parses both the
+  current string-shaped payload and the older `{ raw }` wrapper, flattens grep.app's
+  highlighted HTML table snippets to one line with entities decoded, walks pages (10 hits
+  each, up to 5 pages) when `max` > 10, and keeps any items already found if a later page
+  fails. Coverage is `full` (grep.app's own index), backend `grep.app-api`.
+
+- **Config trust-boundary ratchet (`tests/config-trust.test.mjs`).** Pins that provider
+  credentials resolve only from `~/.piwebaio/config`, `~/.piwebaio/.env` and the process
+  environment — never from repo-local files (`<cwd>/.env`, `<cwd>/.pi/webaio/*`,
+  `<cwd>/.piwebaio/*`), even when a poisoned project directory is the working directory.
+  Includes negative controls for global JSON → global `.env` → env precedence. Ported from
+  the project-config trust lesson in `xiaquwan1001/pi-plugins-src`: a future project-local
+  config source must also refuse to pair its own non-secret override (e.g. an endpoint
+  `baseUrl`) with a credential it did not itself supply, or cloning a repo could redirect
+  a user's API key to an attacker endpoint.
+
 ### Changed
 
 ### Fixed
