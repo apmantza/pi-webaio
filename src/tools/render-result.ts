@@ -23,6 +23,7 @@ import {
 } from "./tui-compat.ts";
 import { redactSecrets } from "../redact.ts";
 import type { OutlineHeading } from "../outline.ts";
+import type { HiddenItem } from "../hidden-content.ts";
 
 /**
  * Markdown theme resolution.
@@ -153,6 +154,8 @@ export type WebfetchDetails = {
 	outline?: OutlineHeading[];
 	/** UX4: total word count of the fetched content. */
 	wordCount?: number;
+	/** `reveal: true` findings (comments, hidden inputs/elements, invisible chars). */
+	hidden?: HiddenItem[];
 	/** Short error message for collapsed error view. */
 	errorText?: string;
 	/** 1-line user-facing error summary (red) in TUI. */
@@ -676,6 +679,12 @@ function buildResultMetadataLines(
 	}
 	if (details.format && details.format !== "markdown") {
 		rows.push(["Format", details.format]);
+	}
+	if (details.hidden && details.hidden.length > 0) {
+		rows.push([
+			"Hidden",
+			`${details.hidden.length} item${details.hidden.length === 1 ? "" : "s"}`,
+		]);
 	}
 	if (details.packagePath) {
 		rows.push(["Package", details.packagePath]);

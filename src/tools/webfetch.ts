@@ -27,6 +27,11 @@ import {
 	extractInteractables,
 	formatInteractablesSection,
 } from "../interactive-elements.ts";
+import {
+	extractHiddenContent,
+	formatHiddenContentSection,
+	type HiddenItem,
+} from "../hidden-content.ts";
 import { pruneMarkdown, applyTokenBudget, trimToTokenBudget } from "../prune-markdown.ts";
 import { createBM25Scorer } from "../bm25.ts";
 import {
@@ -271,7 +276,7 @@ export async function runLocalKnowledgePreCheck(
 	// default layout); resolveCorpusDir(hostname) targets exactly that directory.
 	const corpusDir = resolveCorpusDir(hostname);
 
-	let result;
+	let result: Awaited<ReturnType<typeof queryIndex>>;
 	try {
 		result = await queryIndex(corpusDir, searchText, topK);
 	} catch {
@@ -330,7 +335,7 @@ export function buildDeterministicSummary(content: string): string {
 		}
 		const firstSentence = trimmed.match(FIRST_SENTENCE_RE);
 		if (firstSentence) {
-			out.push(firstSentence[1] + ".");
+			out.push(`${firstSentence[1]}.`);
 		}
 	}
 	return out.join("\n\n").slice(0, MAX_PREVIEW_CHARS);
@@ -573,11 +578,10 @@ export function resolveFetchTargets(
 	urlParam: string | string[] | undefined,
 	urls: string[] | undefined,
 ): string[] {
-	const urlParamTargets: string[] = Array.isArray(urlParam)
-		? urlParam
-		: urlParam
-			? [urlParam]
-			: [];
+	let urlParamTargets: string[];
+	if (Array.isArray(urlParam)) urlParamTargets = urlParam;
+	else if (urlParam) urlParamTargets = [urlParam];
+	else urlParamTargets = [];
 	return urls ?? urlParamTargets;
 }
 
@@ -1687,7 +1691,30 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 								const interactables = extractInteractables(result.rawHtml);
 								const actionsSection = formatInteractablesSection(interactables);
 								if (actionsSection) {
-									contentBody = actionsSection + "\n" + contentBody;
+									contentBody = `${actionsSection}\n${contentBody}`;
+								}
+							}
+
+							// `reveal: true` surfaces what the page source hides from the
+							// extracted text (comments, hidden inputs/elements, invisible
+							// chars, inline color==background). Wrapped in the untrusted
+							// markers because hidden text is still page text; the empty
+							// case adds nothing, and a missing HTML source is stated
+							// rather than silently skipped.
+							let hiddenItems: HiddenItem[] | undefined;
+							if (params.reveal === true) {
+								hiddenItems = result.rawHtml
+									? extractHiddenContent(result.rawHtml)
+									: [];
+								const hiddenSection = result.rawHtml
+									? formatHiddenContentSection(hiddenItems)
+									: "## Hidden content\n_(not inspected: no inline HTML source for this extraction)_\n";
+								if (hiddenSection) {
+									contentBody =
+										contentBody +
+										"\n\n[UNTRUSTED WEB CONTENT START]\n" +
+										hiddenSection +
+										"[UNTRUSTED WEB CONTENT END]";
 								}
 							}
 
@@ -1819,6 +1846,7 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 									diffResult: diffText,
 									outline: extractOutline(formatted.body).headings,
 									wordCount: extractOutline(formatted.body).totalWords,
+									hidden: hiddenItems,
 								};
 							}
 
@@ -1841,6 +1869,7 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 								savedToDisk: formatted.savedToDisk,
 								outline: relevanceOutline.headings,
 								wordCount: relevanceOutline.totalWords,
+								hidden: hiddenItems,
 							};
 						},
 					);
@@ -2159,6 +2188,7 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 									outline: (r as any).outline,
 									wordCount: (r as any).wordCount,
 									chunks,
+									hidden: (r as any).hidden,
 									items: details.items,
 								},
 							};
@@ -2311,6 +2341,7 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 							outline: (r as any).outline,
 							wordCount: (r as any).wordCount,
 							chunks,
+							hidden: (r as any).hidden,
 							items: details.items,
 						},
 					};

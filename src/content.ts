@@ -1125,6 +1125,7 @@ export async function runLocalExtraction(
 			// <h1>) instead of hardcoding the hostname for Next.js SPAs.
 			title: resolveHtmlTitle(hookedText, finalUrl),
 			content: rscContent,
+			rawHtml,
 		};
 	}
 
@@ -1146,6 +1147,7 @@ export async function runLocalExtraction(
 			site: result.site || undefined,
 			language: result.language || undefined,
 			wordCount: result.wordCount || undefined,
+			rawHtml,
 		};
 	} catch {
 		const { title, content } = fallbackExtract(cleaned);
