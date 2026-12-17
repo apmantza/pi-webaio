@@ -27,6 +27,10 @@ import {
 	extractInteractables,
 	formatInteractablesSection,
 } from "../interactive-elements.ts";
+import {
+	inspectHiddenContent,
+	type HiddenItem,
+} from "../hidden-content.ts";
 import { pruneMarkdown, applyTokenBudget, trimToTokenBudget } from "../prune-markdown.ts";
 import { createBM25Scorer } from "../bm25.ts";
 import {
@@ -271,7 +275,7 @@ export async function runLocalKnowledgePreCheck(
 	// default layout); resolveCorpusDir(hostname) targets exactly that directory.
 	const corpusDir = resolveCorpusDir(hostname);
 
-	let result;
+	let result: Awaited<ReturnType<typeof queryIndex>>;
 	try {
 		result = await queryIndex(corpusDir, searchText, topK);
 	} catch {
@@ -330,7 +334,7 @@ export function buildDeterministicSummary(content: string): string {
 		}
 		const firstSentence = trimmed.match(FIRST_SENTENCE_RE);
 		if (firstSentence) {
-			out.push(firstSentence[1] + ".");
+			out.push(`${firstSentence[1]}.`);
 		}
 	}
 	return out.join("\n\n").slice(0, MAX_PREVIEW_CHARS);
@@ -563,6 +567,35 @@ export function projectResultsForPrune<
 export const DEFAULT_TOP_CHUNKS = 5;
 
 /**
+ * Whether the pre-fetch conditional-request revalidation path may run. With
+ * `reveal: true` a 304 would reuse cached content with no HTML source, so the
+ * hidden-content inspection could not run and would be mislabeled.
+ */
+export function shouldAttemptRevalidation(
+	mode: string | undefined,
+	revealEnabled: boolean,
+): boolean {
+	return mode !== "browser" && !revealEnabled;
+}
+
+/**
+ * Which markdown the shared durable record (saved file, content cache, diff
+ * baseline) receives. The reveal section is opt-in and response-only; storing
+ * it would let a later ordinary fetch read a previous request's hidden report
+ * from the cache. Non-markdown formats are never persisted here.
+ */
+export function persistedMarkdown(args: {
+	revealEnabled: boolean;
+	format: string;
+	displayMarkdown: string;
+	baseMarkdown: string;
+}): string {
+	return args.revealEnabled && args.format === "markdown"
+		? args.baseMarkdown
+		: args.displayMarkdown;
+}
+
+/**
  * UX11: resolve the fetch target list from the `url` + `urls` params.
  *
  * `url` accepts a single URL string OR an array of strings (additive). `urls`
@@ -573,11 +606,10 @@ export function resolveFetchTargets(
 	urlParam: string | string[] | undefined,
 	urls: string[] | undefined,
 ): string[] {
-	const urlParamTargets: string[] = Array.isArray(urlParam)
-		? urlParam
-		: urlParam
-			? [urlParam]
-			: [];
+	let urlParamTargets: string[];
+	if (Array.isArray(urlParam)) urlParamTargets = urlParam;
+	else if (urlParam) urlParamTargets = [urlParam];
+	else urlParamTargets = [];
 	return urls ?? urlParamTargets;
 }
 
@@ -1365,6 +1397,7 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 							const bypass = params.bypass === true;
 							const bypassStrategies = params.bypassStrategies as string[] | undefined;
 							const diffMode = params.diff === true;
+							const revealEnabled = params.reveal === true;
 
 							// ── HTTP revalidation (issue #46) ─────────────────────────
 							// When the session-cache entry is present but TTL-expired and
@@ -1373,7 +1406,10 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 							// 304 → refresh TTL, serve cached entry, skip re-extraction.
 							// 200 → proceed as normal fresh fetch (validators updated below).
 							// Only applies to the plain/wreq rung (mode !== "browser") so we
-							// don't try to send HTTP headers via Playwright.
+							// don't try to send HTTP headers via Playwright. Skipped when
+							// `reveal: true`: a 304 reuses cached content with no HTML
+							// source, so the hidden-content inspection could not run and
+							// the explicit "not inspected" marker would be wrong.
 							let notModifiedResult: {
 								ok: true;
 								url: string;
@@ -1384,7 +1420,7 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 								cachedAt: number;
 							} | null = null;
 
-							if (mode !== "browser") {
+							if (shouldAttemptRevalidation(mode, revealEnabled)) {
 								// P5: peek (do NOT get) the raw entry so an expired-but-present
 								// entry with validators survives to be revalidated. The old code
 								// called getStoredContent() first, which deletes expired entries
@@ -1687,7 +1723,7 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 								const interactables = extractInteractables(result.rawHtml);
 								const actionsSection = formatInteractablesSection(interactables);
 								if (actionsSection) {
-									contentBody = actionsSection + "\n" + contentBody;
+									contentBody = `${actionsSection}\n${contentBody}`;
 								}
 							}
 
@@ -1706,20 +1742,54 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 								}
 							}
 
+							// The durable copy (saved file + content cache + diff baseline)
+							// excludes the reveal-only section: later non-reveal fetches
+							// read the shared cache/file and must see the ordinary page,
+							// not a one request's opt-in hidden-content report. Pagination
+							// is part of the ordinary record as before.
+							const cacheContentBody = contentBody;
+
+							// `reveal: true` surfaces what the page source hides from the
+							// extracted text (comments, hidden inputs/elements, invisible
+							// chars, inline color==background). Wrapped in the untrusted
+							// markers because hidden text is still page text; the empty
+							// case adds nothing, and a missing HTML source is reported as
+							// `hiddenStatus: "not-inspected"` rather than silently skipped.
+							let hiddenItems: HiddenItem[] | undefined;
+							let hiddenStatus: ReturnType<typeof inspectHiddenContent>["status"] | undefined;
+							if (revealEnabled) {
+								const inspection = inspectHiddenContent(result.rawHtml);
+								hiddenItems = inspection.items;
+								hiddenStatus = inspection.status;
+								if (inspection.section) {
+									contentBody =
+										contentBody +
+										"\n\n[UNTRUSTED WEB CONTENT START]\n" +
+										inspection.section +
+										"[UNTRUSTED WEB CONTENT END]";
+								}
+							}
+
 							// Issue #171: `prune` used to rewrite `contentBody` here, which
 							// is the value that feeds the file write and `storeContent()`
 							// below. Bounding it belongs on the returned text instead, so
 							// it is applied at the preview site. Nothing may reassign
 							// `contentBody` for display reasons from here on.
 
-							const markdown =
-								frontmatter(result.title || url.pathname, result.url!, {
+							const frontmatterBlock = frontmatter(
+								result.title || url.pathname,
+								result.url!,
+								{
 									author: result.author,
 									published: result.published,
 									site: result.site,
 									language: result.language,
 									wordCount: result.wordCount,
-								}) + contentBody;
+								},
+							);
+							const markdown = frontmatterBlock + contentBody;
+							const cacheMarkdown =
+								revealEnabled && hiddenStatus ? frontmatterBlock + cacheContentBody : markdown;
 
 							// Apply the `format` parameter to the markdown result.
 							// `markdown` saves to disk; all other formats stay
@@ -1736,11 +1806,17 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 							// tool, or for JSON consumers that need a structured
 							// object).
 							let outPath: string | undefined;
+							const persistedBody = persistedMarkdown({
+								revealEnabled,
+								format: formatted.format,
+								displayMarkdown: formatted.body,
+								baseMarkdown: cacheMarkdown,
+							});
 							if (formatted.savedToDisk) {
 								outPath = resolve(outFile);
 								await mkdir(dirname(outPath), { recursive: true });
-								await writeFile(outPath, formatted.body, "utf8");
-								storeContent(result.url!, result.title, formatted.body, undefined, {
+								await writeFile(outPath, persistedBody, "utf8");
+								storeContent(result.url!, result.title, persistedBody, undefined, {
 									author: result.author,
 									published: result.published,
 									site: result.site,
@@ -1757,7 +1833,7 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 							} else if (formatted.format === "markdown") {
 								// Non-disk markdown (e.g. when savedToDisk is false but format
 								// is still markdown): store in session cache for diff baseline.
-								storeContent(result.url!, result.title, formatted.body, undefined, {
+								storeContent(result.url!, result.title, persistedBody, undefined, {
 									author: result.author,
 									published: result.published,
 									site: result.site,
@@ -1787,10 +1863,11 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 							// ── Diff mode return (issue #45) ──────────────────────────────
 							if (diffMode && formatted.format === "markdown") {
 								let diffText: string;
+								const diffCurrent = persistedBody;
 								if (diffBaseline === null) {
-									diffText = `No baseline cached for ${result.url!} — fetched fresh content (${formatted.body.length} chars). Diff will be available on the next call.`;
+									diffText = `No baseline cached for ${result.url!} — fetched fresh content (${diffCurrent.length} chars). Diff will be available on the next call.`;
 								} else {
-									const dr = diffContent(diffBaseline, formatted.body);
+									const dr = diffContent(diffBaseline, diffCurrent);
 									if (dr.unchanged) {
 										const baseDate = diffBaselineTimestamp
 											? new Date(diffBaselineTimestamp).toISOString()
@@ -1817,8 +1894,10 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 									format: "markdown",
 									savedToDisk: formatted.savedToDisk,
 									diffResult: diffText,
-									outline: extractOutline(formatted.body).headings,
-									wordCount: extractOutline(formatted.body).totalWords,
+									outline: extractOutline(diffCurrent).headings,
+									wordCount: extractOutline(diffCurrent).totalWords,
+									hidden: hiddenItems,
+									hiddenStatus,
 								};
 							}
 
@@ -1841,6 +1920,8 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 								savedToDisk: formatted.savedToDisk,
 								outline: relevanceOutline.headings,
 								wordCount: relevanceOutline.totalWords,
+								hidden: hiddenItems,
+								hiddenStatus,
 							};
 						},
 					);
@@ -2159,6 +2240,8 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 									outline: (r as any).outline,
 									wordCount: (r as any).wordCount,
 									chunks,
+									hidden: (r as any).hidden,
+									hiddenStatus: (r as any).hiddenStatus,
 									items: details.items,
 								},
 							};
@@ -2311,6 +2394,8 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 							outline: (r as any).outline,
 							wordCount: (r as any).wordCount,
 							chunks,
+							hidden: (r as any).hidden,
+							hiddenStatus: (r as any).hiddenStatus,
 							items: details.items,
 						},
 					};

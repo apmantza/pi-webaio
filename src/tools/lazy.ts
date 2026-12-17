@@ -168,7 +168,7 @@ export const lazyTools: LazyTool[] = [
 		name: "aio-webfetch",
 		label: "Web Fetch",
 		description:
-			"Fetch URL(s) to markdown; always cached. query=answer, urls+query=cited, compile=one doc. Controls: outline/budgetTokens/prune/format/summarize(opt-in). Advanced: mode/browser/os/proxy/chunks/pagination/bypass/diff/APIs.",
+			"Fetch URL(s) to markdown; always cached. query=answer, urls+query=cited, compile=one doc. Controls: outline/budgetTokens/prune/format/summarize(opt-in). Advanced: mode/browser/os/proxy/chunks/pagination/bypass/diff/APIs/reveal.",
 		promptSnippet:
 			"aio-webfetch(url|urls, query?, budgetTokens?, …): fetch to markdown, cached. Read saved file for full text.",
 		promptGuidelines: [
@@ -215,6 +215,9 @@ export const lazyTools: LazyTool[] = [
 				},
 			),
 			interactive: boolean("Numbered interactive refs."),
+			reveal: boolean(
+				"Hidden-content section (markdown output; details.hidden + hiddenStatus=not-inspected when no HTML source).",
+			),
 			start_index: number("Char offset."),
 			max_length: number("Max chars."),
 			bypass: boolean(

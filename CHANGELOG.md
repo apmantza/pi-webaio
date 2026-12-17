@@ -6,6 +6,19 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Added
 
+- **`aio-webfetch` `reveal: true` — hidden-content surfacing.** Appends a bounded
+  `## Hidden content (N items)` section (wrapped in untrusted-content markers) to the markdown body
+  reporting what inline HTML keeps from the extracted text: HTML comments, `input[type=hidden]`
+  name/value pairs (secret-named values masked), elements hidden by `hidden`/`aria-hidden`/inline
+  `display:none`/`visibility:hidden`, inline `color == background-color` text, and invisible/bidi
+  code points. Every snippet is redacted; capped at 50 items; structured list also on
+  `details.hidden`. `runLocalExtraction` now returns `rawHtml` on its RSC and Defuddle branches so
+  the section works beyond the Readability path. Empty pages add nothing; a missing HTML source
+  reports `details.hiddenStatus: "not-inspected"` (e.g. `tinyfish: true` with `format: "text"`)
+  instead of looking like a clean `hidden: []`. The reveal section is response-only and excluded
+  from the saved file, shared content cache, and diff baseline; hidden text also passes through the
+  prompt-injection policy, and inline CSS `!important`/alpha/`clear` edge cases are handled.
+
 ### Changed
 
 ### Fixed

@@ -47,6 +47,7 @@ pi-webaio/
 │   ├── html-compress.ts      ← HTML noise attribute stripping
 │   ├── injection.ts          ← Prompt injection detection + action (warn/redact/block)
 │   ├── interactive-elements.ts ← Extract buttons/links/forms as numbered refs
+│   ├── hidden-content.ts      ← Hidden-content surfacing for aio-webfetch `reveal: true` (comments, hidden inputs/elements, color match, invisible chars)
 │   ├── bm25.ts               ← Okapi BM25 scoring with IDF caching and stop-word filtering
 │   ├── prune-markdown.ts     ← Score-based markdown pruning to token budget + unified omitted-sections TOC footer (v0.6.2, v0.7.3)
 │   ├── security.ts           ← SSRF guard (DNS-pinning, fail-closed, metadata floor, CIDR allow-list) + secret scanner
