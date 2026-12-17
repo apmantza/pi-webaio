@@ -6,6 +6,14 @@
  *   2. `~/.piwebaio/.env` — key=value lines (e.g. `TINYFISH_API_KEY=sk-...`)
  *   3. Environment variables (e.g. `TINYFISH_API_KEY`)
  *
+ * Trust boundary: only the per-user config directory and the process
+ * environment are read. Project-local files (`<cwd>/.env`,
+ * `<cwd>/.pi/webaio/config`, …) are never consulted — a cloned repository
+ * must not be able to supply or override credentials. Guarded by
+ * tests/config-trust.test.mjs; if a project-local config source is ever
+ * added, its keys must not redirect a global/env credential to another
+ * endpoint.
+ *
  * JSON config format (~/.piwebaio/config):
  *   {
  *     "tinyfish": {

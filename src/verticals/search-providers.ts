@@ -10,7 +10,10 @@
  * native. Reddit's search rides the existing CDP lane so there is one
  * implementation, not two; when that lane is unavailable or blocked, a
  * subreddit-scoped query can fall back to the Arctic Shift public archive
- * (declared `partial` — an archive, not Reddit's live index).
+ * (declared `partial` — an archive, not Reddit's live index). grep.app indexes
+ * public repository code without a key; its API answers only through the
+ * browser-fingerprinted `smartFetch` lane (a plain HTTP client gets a bot
+ * challenge), so code search for public repos needs no GitHub auth.
  *
  * Coverage is declared, never inferred:
  *   - `full`    — the platform's own index answered
@@ -20,12 +23,13 @@
  * a substitute for native search and must never be presented as one.
  */
 
+import { smartFetch } from "../fetch.ts";
 import { ghFetch } from "../github-api.ts";
 import { searchWeb as defaultSearchWeb } from "../search.ts";
 import { searchReddit as defaultSearchReddit } from "./reddit_search.ts";
 
 /** Platforms reachable through `aio-websearch(source: …)`. */
-export type VerticalSearchSource = "github" | "reddit" | "x";
+export type VerticalSearchSource = "github" | "reddit" | "x" | "grep.app";
 
 /** Per-source result shapes; `posts` is X's only shape. */
 export type VerticalSearchType = "repositories" | "issues" | "code" | "posts";
@@ -81,6 +85,8 @@ export interface VerticalSearchOptions {
 	subreddit?: string;
 	/** Injection point: replaces the Arctic Shift archive search. */
 	arcticSearch?: typeof searchRedditArctic;
+	/** Injection point: replaces the fingerprinted fetch used by the grep.app lane. */
+	grepFetch?: typeof smartFetch;
 }
 
 export const DEFAULT_MAX_ITEMS = 10;
@@ -607,6 +613,276 @@ export async function searchRedditSource(
 	}
 }
 
+// ─── grep.app ──────────────────────────────────────────────────────
+
+export const GREPAPP_SEARCH_URL = "https://grep.app/api/search";
+
+/** Hard ceiling for one grep.app search (all pages together). */
+const GREPAPP_TIMEOUT_MS = 12_000;
+
+/** grep.app's API returns 10 hits per page; `page` is 1-based. */
+const GREPAPP_PAGE_SIZE = 10;
+const GREPAPP_MAX_PAGES = 5;
+
+interface GrepAppHit {
+	repo?: string | { raw?: string };
+	path?: string | { raw?: string };
+	branch?: string | { raw?: string };
+	content?: { snippet?: string };
+	total_matches?: number;
+}
+
+interface GrepAppPayload {
+	error?: { code?: string; message?: string };
+	hits?: { total?: number; hits?: GrepAppHit[] };
+}
+
+/** grep.app returns either plain strings (2026 API) or `{ raw }` wrappers. */
+function rawField(value: unknown): string {
+	if (typeof value === "string") return value;
+	if (value && typeof value === "object") {
+		const raw = (value as { raw?: unknown }).raw;
+		if (typeof raw === "string") return raw;
+	}
+	return "";
+}
+
+/**
+ * Pull `repo:` and `language:`/`lang:` qualifiers out of a code query.
+ *
+ * grep.app searches `q` as a literal code pattern: `repo:x/y` inside `q` matched
+ * nothing live (2026), while the API's facet parameters `f.repo` / `f.lang`
+ * filter correctly. Only these two are mapped; everything else stays literal.
+ */
+export function parseGrepAppQuery(query: string): {
+	literal: string;
+	repo?: string;
+	language?: string;
+} {
+	let repo: string | undefined;
+	let language: string | undefined;
+	const kept: string[] = [];
+	const tokens = query.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? [];
+	for (const token of tokens) {
+		const match = /^(repo|language|lang):(.+)$/i.exec(token);
+		const value = match?.[2]?.replace(/^(["'])(.*)\1$/, "$2").trim();
+		if (!match || !value) {
+			kept.push(token);
+			continue;
+		}
+		if (match[1].toLowerCase() === "repo") repo ??= value;
+		else language ??= value;
+	}
+	return {
+		literal: kept.join(" ").trim(),
+		...(repo ? { repo } : {}),
+		...(language ? { language } : {}),
+	};
+}
+
+function decodeSnippetEntities(text: string): string {
+	const named: Record<string, string> = {
+		amp: "&",
+		lt: "<",
+		gt: ">",
+		quot: '"',
+		apos: "'",
+		nbsp: " ",
+	};
+	return text.replace(
+		/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi,
+		(full, entity: string) => {
+			if (entity.startsWith("#x") || entity.startsWith("#X")) {
+				const code = Number.parseInt(entity.slice(2), 16);
+				return Number.isFinite(code) && code <= 0x10ffff
+					? String.fromCodePoint(code)
+					: full;
+			}
+			if (entity.startsWith("#")) {
+				const code = Number.parseInt(entity.slice(1), 10);
+				return Number.isFinite(code) && code <= 0x10ffff
+					? String.fromCodePoint(code)
+					: full;
+			}
+			return named[entity.toLowerCase()] ?? full;
+		},
+	);
+}
+
+/** grep.app snippets are highlighted HTML tables; flatten rows to one line. */
+function grepAppSnippet(html: string | undefined): string {
+	const source = html ?? "";
+	const rows = [...source.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map(
+		(match) => match[1] ?? "",
+	);
+	const lines = (rows.length > 0 ? rows : [source])
+		.map((row) =>
+			decodeSnippetEntities(
+				row
+					.replace(/<div class="lineno"[^>]*>[\s\S]*?<\/div>/gi, " ")
+					.replace(/<[^>]*>/g, " "),
+			)
+				.replace(/\s+/g, " ")
+				.trim(),
+		)
+		.filter(Boolean);
+	return excerpt(lines.join(" | "), 320);
+}
+
+function grepAppItemUrl(
+	repo: string,
+	path: string,
+	branch: string | undefined,
+): string {
+	const revision = branch?.trim() || "HEAD";
+	const encodePath = (value: string) =>
+		value
+			.split("/")
+			.filter(Boolean)
+			.map(encodeURIComponent)
+			.join("/");
+	return `https://github.com/${encodePath(repo)}/blob/${encodeURIComponent(revision)}/${encodePath(path)}`;
+}
+
+/**
+ * Keyless code search via grep.app's public API.
+ *
+ * Live probe (2026-12-14): a plain `curl`/undici request gets HTTP 429 with an
+ * HTML bot-challenge body, while `wreq-js` with Chrome fingerprinting gets
+ * HTTP 200 JSON. Hence the default is `smartFetch` with `disableFallbacks: true`
+ * (fingerprint tier only — no browser escalation for a search lane). The API
+ * serves 10 hits per page, so `max > 10` walks `page` up to 5 pages.
+ */
+export async function searchGrepApp(
+	query: string,
+	options: VerticalSearchOptions = {},
+): Promise<VerticalSearchResult> {
+	const base = {
+		source: "grep.app" as const,
+		backend: "grep.app-api",
+		coverage: "full" as const,
+	};
+	const trimmed = query.trim();
+	if (!trimmed) {
+		return { ...base, ok: false, items: [], error: "query is empty" };
+	}
+	const { literal, repo, language } = parseGrepAppQuery(trimmed);
+	if (!literal) {
+		return {
+			...base,
+			ok: false,
+			items: [],
+			error:
+				"grep.app needs a code pattern; repo:/language: are filters, not a query",
+		};
+	}
+
+	const fetchFn = options.grepFetch ?? smartFetch;
+	const max = clampMax(options.max);
+	const deadlineAt = options.deadlineAt ?? Date.now() + GREPAPP_TIMEOUT_MS;
+	const pageCount = Math.min(
+		GREPAPP_MAX_PAGES,
+		Math.ceil(max / GREPAPP_PAGE_SIZE),
+	);
+	const items: VerticalSearchItem[] = [];
+	let total: number | undefined;
+	let lastError: string | undefined;
+
+	for (let page = 1; page <= pageCount; page++) {
+		const remaining = deadlineAt - Date.now();
+		if (remaining <= 0) {
+			lastError = "grep.app search exceeded its time budget";
+			break;
+		}
+		const params = new URLSearchParams({ q: literal });
+		if (repo) {
+			if (repo.includes("/")) params.set("f.repo", repo);
+			else params.set("f.repo.pattern", repo);
+		}
+		if (language) params.set("f.lang", language);
+		if (page > 1) params.set("page", String(page));
+		const url = `${GREPAPP_SEARCH_URL}?${params.toString()}`;
+
+		let res: Awaited<ReturnType<typeof smartFetch>>;
+		try {
+			res = await fetchFn(url, {
+				headers: { accept: "application/json" },
+				maxRetries: 0,
+				timeoutMs: Math.max(1, remaining),
+				disableFallbacks: true,
+			});
+		} catch (err) {
+			lastError = err instanceof Error ? err.message : String(err);
+			break;
+		}
+		if (!res) {
+			lastError = "grep.app request failed (no response)";
+			break;
+		}
+
+		let payload: GrepAppPayload | undefined;
+		try {
+			payload = JSON.parse(res.text) as GrepAppPayload;
+		} catch {
+			payload = undefined;
+		}
+		const apiError = payload?.error;
+		if (res.status >= 400 || apiError) {
+			const code = apiError?.code ? `${apiError.code}: ` : "";
+			const message = apiError?.message ?? res.text.slice(0, 160).trim();
+			lastError = `grep.app returned HTTP ${res.status}${code || message ? ` (${code}${message})` : ""}`;
+			break;
+		}
+		if (!payload || !Array.isArray(payload.hits?.hits)) {
+			lastError = "grep.app returned an unexpected payload";
+			break;
+		}
+		if (typeof payload.hits.total === "number") {
+			total = payload.hits.total;
+		}
+
+		const pageHits = payload.hits.hits;
+		for (const hit of pageHits) {
+			if (items.length >= max) break;
+			const hitRepo = rawField(hit.repo);
+			const hitPath = rawField(hit.path);
+			if (!hitRepo || !hitPath) continue;
+			const branch = rawField(hit.branch) || undefined;
+			items.push({
+				title: `${hitRepo}/${hitPath}`,
+				url: grepAppItemUrl(hitRepo, hitPath, branch),
+				snippet: grepAppSnippet(hit.content?.snippet),
+				meta: {
+					repo: hitRepo,
+					path: hitPath,
+					...(branch ? { branch } : {}),
+				},
+			});
+		}
+
+		if (pageHits.length < GREPAPP_PAGE_SIZE) break;
+		if (typeof total === "number" && items.length >= Math.min(max, total)) {
+			break;
+		}
+	}
+
+	if (items.length === 0) {
+		return {
+			...base,
+			ok: false,
+			items: [],
+			...(lastError ? { error: lastError } : { error: "no code results" }),
+		};
+	}
+	return {
+		...base,
+		ok: true,
+		items,
+		caveat: coverageLine(items.length, total),
+		...(lastError ? { error: lastError } : {}),
+	};
+}
+
 // ─── Dispatch + rendering ──────────────────────────────────────────
 
 /**
@@ -625,6 +901,8 @@ export async function runVerticalSearch(
 			return searchRedditSource(query, options);
 		case "x":
 			return searchX(query, options);
+		case "grep.app":
+			return searchGrepApp(query, options);
 		default: {
 			// Fail closed: an unknown source is never treated as plain web search.
 			const unknown = source as string;
@@ -634,7 +912,7 @@ export async function runVerticalSearch(
 				items: [],
 				coverage: "partial",
 				backend: "none",
-				error: `unknown source "${unknown}" — expected github, reddit, or x`,
+				error: `unknown source "${unknown}" — expected github, reddit, x, or grep.app`,
 			};
 		}
 	}
@@ -651,6 +929,8 @@ function formatMeta(meta: VerticalSearchMeta | undefined): string {
 		else if (key === "openIssues") parts.push(`${value} open issues`);
 		else if (key === "archived") parts.push("archived");
 		else if (key === "fork") parts.push("fork");
+		else if (key === "branch") parts.push(`@${value}`);
+		else if (key === "matches") parts.push(`${value} matches`);
 		else parts.push(`${value}`);
 	}
 	return parts.join(" · ");

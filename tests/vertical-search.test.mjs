@@ -30,6 +30,9 @@ const {
 	searchX,
 	searchRedditSource,
 	searchRedditArctic,
+	searchGrepApp,
+	parseGrepAppQuery,
+	GREPAPP_SEARCH_URL,
 	runVerticalSearch,
 	renderVerticalSearchResults,
 } = await import("../src/verticals/search-providers.ts");
@@ -440,6 +443,227 @@ test("searchRedditSource: when CDP and archive both fail, both errors survive", 
 	assert.equal(result.ok, false);
 	assert.match(result.error, /network-security/);
 	assert.match(result.error, /Arctic Shift archive fallback also failed: Timeout/);
+});
+
+// ─── grep.app ──────────────────────────────────────────────────────
+
+/** Fake smartFetch for grep.app: records calls, returns queued responses. */
+function grepStub(...responses) {
+	const calls = [];
+	const fetchFn = async (url, options) => {
+		calls.push({ url, options });
+		const next = responses.length > 1 ? responses.shift() : responses[0];
+		return typeof next === "function" ? next(url, options) : next;
+	};
+	fetchFn.calls = calls;
+	return fetchFn;
+}
+
+function grepResponse(payload, status = 200) {
+	return {
+		text: typeof payload === "string" ? payload : JSON.stringify(payload),
+		url: GREPAPP_SEARCH_URL,
+		status,
+		headers: { get: () => null },
+		downloadedBytes: 0,
+		contentLength: null,
+		elapsedMs: 1,
+	};
+}
+
+function grepHit(n, extra = {}) {
+	return {
+		repo: `owner/repo${n}`,
+		branch: "main",
+		path: `src/file${n}.ts`,
+		total_matches: 1,
+		content: {
+			snippet: `<table><tr data-line="1"><td><div class="lineno">1</div></td><td><div class="highlight"><pre>const v${n} = 1;</pre></div></td></tr></table>`,
+		},
+		...extra,
+	};
+}
+
+test("parseGrepAppQuery: repo/language qualifiers become API facets", () => {
+	assert.deepEqual(parseGrepAppQuery("useSyncExternalStore repo:vercel/next.js language:TypeScript"), {
+		literal: "useSyncExternalStore",
+		repo: "vercel/next.js",
+		language: "TypeScript",
+	});
+	// Short form and quoted values are accepted; unknown qualifiers stay literal.
+	assert.deepEqual(parseGrepAppQuery('foo lang:"Rust" path:src'), {
+		literal: "foo path:src",
+		language: "Rust",
+	});
+	// Filter-only queries have no code pattern to search.
+	assert.equal(parseGrepAppQuery("repo:foo").literal, "");
+});
+
+test("searchGrepApp: maps string and {raw} hits, strips snippet HTML, and sends facets", async () => {
+	const payload = {
+		hits: {
+			total: 42,
+			hits: [
+				{
+					repo: "vercel/next.js",
+					branch: "canary",
+					path: "packages/x/file.ts",
+					total_matches: 4,
+					content: {
+						snippet:
+							'<table class="highlight-table"><tr data-line="10"><td><div class="lineno">10</div></td><td><div class="highlight"><pre><span class="k">const</span> x = &quot;a &amp; b&quot;;</pre></div></td></tr><tr data-line="11"><td><div class="lineno">11</div></td><td><div class="highlight"><pre>return x; // &#39;ok&#39;</pre></div></td></tr></table>',
+					},
+				},
+				// Older payload shape wrapped fields as { raw }.
+				{
+					repo: { raw: "old/shape" },
+					path: { raw: "a/b.js" },
+					content: { snippet: "plain snippet" },
+				},
+				// Incomplete hits are skipped rather than fabricated.
+				{ repo: "only/repo" },
+			],
+		},
+	};
+	const stub = grepStub(grepResponse(payload));
+	const result = await searchGrepApp(
+		"useSyncExternalStore repo:vercel/next.js language:TypeScript",
+		{ grepFetch: stub, max: 5 },
+	);
+
+	assert.equal(result.ok, true);
+	assert.equal(result.source, "grep.app");
+	assert.equal(result.backend, "grep.app-api");
+	assert.equal(result.coverage, "full");
+	assert.equal(result.items.length, 2);
+	assert.match(result.caveat, /bounded to top 2 of 42/);
+
+	const [first, second] = result.items;
+	assert.equal(first.title, "vercel/next.js/packages/x/file.ts");
+	assert.equal(
+		first.url,
+		"https://github.com/vercel/next.js/blob/canary/packages/x/file.ts",
+	);
+	assert.equal(
+		first.snippet,
+		'const x = "a & b"; | return x; // \'ok\'',
+	);
+	assert.deepEqual(first.meta, {
+		repo: "vercel/next.js",
+		path: "packages/x/file.ts",
+		branch: "canary",
+	});
+	assert.equal(second.title, "old/shape/a/b.js");
+	assert.equal(second.url, "https://github.com/old/shape/blob/HEAD/a/b.js");
+	assert.equal(second.snippet, "plain snippet");
+
+	// Qualifiers must be mapped to grep.app facet params, not sent as literal q.
+	const request = new URL(stub.calls[0].url);
+	assert.equal(request.searchParams.get("q"), "useSyncExternalStore");
+	assert.equal(request.searchParams.get("f.repo"), "vercel/next.js");
+	assert.equal(request.searchParams.get("f.lang"), "TypeScript");
+	assert.equal(request.searchParams.get("page"), null);
+	// The request goes through the fingerprint tier only (bot-challenge workaround).
+	assert.equal(stub.calls[0].options.disableFallbacks, true);
+	assert.equal(stub.calls[0].options.maxRetries, 0);
+	assert.equal(stub.calls[0].options.headers.accept, "application/json");
+	assert.ok(stub.calls[0].options.timeoutMs > 0);
+});
+
+test("searchGrepApp: short repo filter uses repo pattern facet", async () => {
+	const stub = grepStub(grepResponse({ hits: { total: 1, hits: [grepHit(0)] } }));
+	await searchGrepApp("foo repo:next.js", { grepFetch: stub });
+	const request = new URL(stub.calls[0].url);
+	assert.equal(request.searchParams.get("f.repo.pattern"), "next.js");
+	assert.equal(request.searchParams.get("f.repo"), null);
+});
+
+test("searchGrepApp: walks pages to honor max > 10 and stops on a full set", async () => {
+	const page1 = { hits: { total: 100, hits: Array.from({ length: 10 }, (_, i) => grepHit(i)) } };
+	const page2 = { hits: { total: 100, hits: Array.from({ length: 10 }, (_, i) => grepHit(10 + i)) } };
+	const stub = grepStub(grepResponse(page1), grepResponse(page2));
+	const result = await searchGrepApp("foo", { grepFetch: stub, max: 15 });
+
+	assert.equal(result.ok, true);
+	assert.equal(result.items.length, 15);
+	assert.equal(stub.calls.length, 2);
+	assert.equal(new URL(stub.calls[0].url).searchParams.get("page"), null);
+	assert.equal(new URL(stub.calls[1].url).searchParams.get("page"), "2");
+	assert.match(result.caveat, /bounded to top 15 of 100/);
+});
+
+test("searchGrepApp: a failed later page keeps already-found items and records the error", async () => {
+	const page1 = { hits: { total: 100, hits: Array.from({ length: 10 }, (_, i) => grepHit(i)) } };
+	const stub = grepStub(
+		grepResponse(page1),
+		grepResponse("server exploded", 500),
+	);
+	const result = await searchGrepApp("foo", { grepFetch: stub, max: 20 });
+	assert.equal(result.ok, true);
+	assert.equal(result.items.length, 10);
+	assert.match(result.error, /HTTP 500/);
+});
+
+test("searchGrepApp: empty results, filter-only query, and empty query fail honest", async () => {
+	const empty = await searchGrepApp("zzz", {
+		grepFetch: grepStub(grepResponse({ hits: { total: 0, hits: [] } })),
+	});
+	assert.equal(empty.ok, false);
+	assert.match(empty.error, /no code results/);
+
+	const filterOnly = await searchGrepApp("repo:vercel/next.js", {
+		grepFetch: grepStub(),
+	});
+	assert.equal(filterOnly.ok, false);
+	assert.match(filterOnly.error, /needs a code pattern/);
+
+	const blank = await searchGrepApp("   ", { grepFetch: grepStub() });
+	assert.equal(blank.ok, false);
+	assert.match(blank.error, /query is empty/);
+});
+
+test("searchGrepApp: bot challenge, HTTP error, null response, and bad JSON fail closed", async () => {
+	const challenge = await searchGrepApp("foo", {
+		grepFetch: grepStub(
+			grepResponse(
+				{
+					error: {
+						code: "challenge",
+						message: "This request requires a challenge to be completed.",
+					},
+				},
+				429,
+			),
+		),
+	});
+	assert.equal(challenge.ok, false);
+	assert.match(challenge.error, /HTTP 429/);
+	assert.match(challenge.error, /challenge/);
+
+	const httpError = await searchGrepApp("foo", {
+		grepFetch: grepStub(grepResponse("too many requests", 429)),
+	});
+	assert.equal(httpError.ok, false);
+	assert.match(httpError.error, /HTTP 429/);
+
+	const noResponse = await searchGrepApp("foo", {
+		grepFetch: grepStub(null),
+	});
+	assert.equal(noResponse.ok, false);
+	assert.match(noResponse.error, /no response/);
+
+	const badJson = await searchGrepApp("foo", {
+		grepFetch: grepStub(grepResponse("<html>not json</html>", 200)),
+	});
+	assert.equal(badJson.ok, false);
+	assert.match(badJson.error, /unexpected payload/);
+});
+
+test("runVerticalSearch: routes grep.app through the injected fetch", async () => {
+	const stub = grepStub(grepResponse({ hits: { total: 1, hits: [grepHit(0)] } }));
+	const result = await runVerticalSearch("grep.app", "foo", { grepFetch: stub });
+	assert.equal(result.backend, "grep.app-api");
+	assert.equal(result.ok, true);
 });
 
 // ─── Dispatch ──────────────────────────────────────────────────────

@@ -123,13 +123,14 @@ export const lazyTools: LazyTool[] = [
 		label: "Web Search",
 		needsCache: true,
 		description:
-			"Search the web (deduped results with sourceType), or platform index via source: github|reddit|x (x partial). DDG/Brave/Yahoo/Bing/Google + bonuses; ~7s cap. Reddit lane: reddit:true.",
+			"Search the web (deduped results with sourceType), or platform index via source: github|reddit|x|grep.app (x partial; grep.app keyless code). DDG/Brave/Yahoo/Bing/Google + bonuses; ~7s cap. Reddit lane: reddit:true.",
 		promptSnippet: "Search the web, GitHub, Reddit, or X for current information or references",
 		promptGuidelines: [
 			"Use for current/external information.",
 			"Fetch top hits with aio-webfetch/aio-webpull.",
 			"Google on by default; google:false skips. Reddit lane opt-in: reddit:true.",
 			'Asking what people say on X, GitHub repos/issues/code, or what Reddit thinks? Use source:"github"|"reddit"|"x" (+type; +subreddit=archive fallback). x partial only — indexed posts, never native.',
+			'Keyless public code search across repos: source:"grep.app" (repo:/language: filters; no auth).',
 			"compact:true = one line/result for scouting.",
 		],
 		parameters: schema(
@@ -141,8 +142,8 @@ export const lazyTools: LazyTool[] = [
 					default: false,
 				}),
 				source: string(
-					'Use for platform-itself questions. Platform own index, not open web; x partial.',
-					{ enum: ["github", "reddit", "x"] },
+					'Use for platform-itself questions. Platform own index, not open web; x partial; grep.app = keyless public code search.',
+					{ enum: ["github", "reddit", "x", "grep.app"] },
 				),
 				type: string(
 					'Shape: repositories (default) | issues | code for github; posts for x.',

@@ -30,7 +30,7 @@ Registered pi tools and parameters provided by pi-webaio.
 | `compact` | `boolean` | `false` | One line per result (`title — url [sourceType]`), no snippet. For URL scouting.   |
 | `prefetch`| `boolean \| number` | `false` | Opt-in speculative prefetch: background-fetch the top result URLs into the session cache. `true` prefetches the top 3, or pass a number. |
 | `goggles` | `string \| object` | — | Rerank results additively. Built-in presets: `docs-first`, `research`, `news-balanced`; or a path / inline-JSON / object of custom rules. |
-| `source`  | `"github" \| "reddit" \| "x"` | — | Search a platform's own index instead of the open web. When set, cross-engine search, Google, and the bonus lanes are skipped. |
+| `source`  | `"github" \| "reddit" \| "x" \| "grep.app"` | — | Search a platform's own index instead of the open web. When set, cross-engine search, Google, and the bonus lanes are skipped. `grep.app` is keyless public code search. |
 | `type`    | `"repositories" \| "issues" \| "code" \| "posts"` | `repositories` (github) | Result shape for the chosen `source`. `code` requires GitHub authentication. |
 | `subreddit` | `string` | — | Scope for `source: "reddit"` (with or without `r/`). Enables the keyless Arctic Shift archive fallback when the CDP lane is unavailable or blocked. |
 
@@ -45,6 +45,7 @@ web:
 | `github` | GitHub REST Search API (`ghFetch`, so it inherits the `GITHUB_TOKEN` → `GH_TOKEN` → `gh auth token` chain) | `full` | `type`: `repositories` (sorted by stars), `issues` (includes PRs, each marked), or `code` (requires authentication — unauthenticated code search is rejected upstream). |
 | `reddit` | Chrome CDP (the same lane as `reddit: true`) | `full` | A missing CDP instance is reported as *unavailable*, which is a different answer from *no results*. When CDP is unavailable/blocked **and** `subreddit` is set, the query falls back to the Arctic Shift public archive (backend `reddit-arctic-shift`, coverage `partial` — an archive, not Reddit's live index; the archive only answers subreddit-scoped queries). A successful-but-empty CDP answer never falls back. Reading a Reddit post with `aio-webfetch` likewise falls back to the CDP Chrome when the `.json` endpoint is blocked. |
 | `x` | Web index filtered to `x.com` / `twitter.com` | `partial` | X has no keyless search API. Indexed public posts only — protected accounts, full reply threads, and uncrawled posts are missing. |
+| `grep.app` | grep.app public search API through the fingerprinted `smartFetch` tier (a plain HTTP client gets a bot challenge) | `full` | Keyless code search across public repositories, no GitHub auth needed. Query is a code pattern; `repo:` and `language:`/`lang:` qualifiers map to grep.app facet filters (`f.repo` / `f.repo.pattern` / `f.lang`). The API returns 10 hits per page, so `max` > 10 walks up to 5 pages. A bot-challenge body or malformed payload fails closed with the HTTP error, never as "no results". |
 
 Every vertical result carries `coverage` (`full` / `partial`), `backend`, and an
 optional `caveat`, and the rendered output repeats them. Treat a `partial`
@@ -55,6 +56,7 @@ aio-websearch({ query: "mcp server", source: "github" })                       /
 aio-websearch({ query: "stalled stream", source: "github", type: "issues" })     // issues + PRs
 aio-websearch({ query: "pi coding agent", source: "x" })                        // partial: indexed posts
 aio-websearch({ query: "strict mode", source: "reddit", subreddit: "typescript" }) // CDP live; archive fallback if blocked
+aio-websearch({ query: "useSyncExternalStore repo:vercel/next.js language:TypeScript", source: "grep.app" }) // keyless code search
 ```
 
 Reading a single X post is different from searching X: `aio-webfetch` on an
