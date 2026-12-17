@@ -17,6 +17,7 @@
 
 import { parseHTML } from "linkedom";
 import { redactSecrets, redactionPlaceholder } from "./redact.ts";
+import { applyInjectionAction, detectPromptInjection } from "./injection.ts";
 
 export type HiddenKind =
 	| "comment"
@@ -36,7 +37,13 @@ export interface HiddenItem {
 /** Max items reported per page (bounds the section under any input). */
 export const MAX_HIDDEN_ITEMS = 50;
 
+/** Max length of a single page-controlled label (tags/input names/comments). */
+export const MAX_LABEL_CHARS = 80;
+
 const MAX_SNIPPET_CHARS = 160;
+
+/** `inspected` with `hidden: []` means clean; `not-inspected` is unknown. */
+export type HiddenInspectionStatus = "inspected" | "not-inspected";
 
 /** Hidden inputs whose field name implies credential material are masked wholesale. */
 const SECRET_INPUT_NAME_RE =
@@ -47,25 +54,43 @@ function collapse(s: string): string {
 	return s.replace(/\s+/g, " ").trim();
 }
 
+function truncate(text: string, limit: number): string {
+	return text.length > limit ? text.slice(0, limit - 1) + "…" : text;
+}
+
 /** Collapse, redact, then truncate — redact first so a cut can't hide a secret. */
 function cleanText(s: string): string {
 	const collapsed = collapse(s);
 	if (!collapsed) return "";
-	const redacted = redactSecrets(collapsed);
-	return redacted.length > MAX_SNIPPET_CHARS
-		? redacted.slice(0, MAX_SNIPPET_CHARS - 1) + "…"
-		: redacted;
+	return truncate(redactSecrets(collapsed), MAX_SNIPPET_CHARS);
 }
 
-/** Parse an inline `style` attribute into lowercase property → raw value. */
+/** Same as cleanText but bounded to MAX_LABEL_CHARS for page-controlled labels. */
+function cleanLabel(s: string): string {
+	const collapsed = collapse(s);
+	if (!collapsed) return "";
+	return truncate(redactSecrets(collapsed), MAX_LABEL_CHARS);
+}
+
+/**
+ * Parse an inline `style` attribute into lowercase property → value, stripping
+ * `!important` priority and honoring it when the same property repeats (an
+ * `!important` declaration is not overridden by a later normal one).
+ */
 function parseStyle(style: string): Record<string, string> {
 	const out: Record<string, string> = {};
+	const important: Record<string, boolean> = {};
 	for (const part of style.split(";")) {
 		const idx = part.indexOf(":");
 		if (idx < 0) continue;
 		const prop = part.slice(0, idx).trim().toLowerCase();
-		const val = part.slice(idx + 1).trim();
-		if (prop) out[prop] = val;
+		if (!prop) continue;
+		let val = part.slice(idx + 1).trim();
+		const isImportant = /!\s*important\s*$/i.test(val);
+		if (isImportant) val = val.replace(/!\s*important\s*$/i, "").trim();
+		if (important[prop] && !isImportant) continue;
+		out[prop] = val;
+		important[prop] = isImportant;
 	}
 	return out;
 }
@@ -80,9 +105,20 @@ function normalizeColor(value: string): string | null {
 	const v = value.trim().toLowerCase();
 	if (!v) return null;
 	if (v === "transparent") return "transparent";
-	const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(v);
+	const hex = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(v);
 	if (hex) {
-		const h = hex[1];
+		let h = hex[1];
+		let alpha = "ff";
+		if (h.length === 4) {
+			alpha = h[3] + h[3];
+			h = h.slice(0, 3);
+		} else if (h.length === 8) {
+			alpha = h.slice(6);
+			h = h.slice(0, 6);
+		}
+		// Non-opaque colors depend on what is behind them; comparing them as
+		// opaque can report visible text as hidden (e.g. rgba(0,0,0,0)).
+		if (alpha !== "ff") return null;
 		const full =
 			h.length === 3
 				? h
@@ -96,12 +132,24 @@ function normalizeColor(value: string): string | null {
 		return `rgb(${r},${g},${b})`;
 	}
 	const rgb =
-		/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*[\d.]+\s*)?\)$/.exec(
+		/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*([\d.]+)(%?)\s*)?\)$/.exec(
 			v,
 		);
-	if (rgb) return `rgb(${+rgb[1]},${+rgb[2]},${+rgb[3]})`;
+	if (rgb) {
+		if (rgb[4] !== undefined) {
+			const raw = Number.parseFloat(rgb[4]);
+			const alpha = rgb[5] === "%" ? raw / 100 : raw;
+			if (!Number.isFinite(alpha) || alpha < 1) return null;
+		}
+		return `rgb(${+rgb[1]},${+rgb[2]},${+rgb[3]})`;
+	}
 	if (v === "white") return "rgb(255,255,255)";
 	if (v === "black") return "rgb(0,0,0)";
+	// CSS-wide keywords depend on context (a child inheriting both color and
+	// background-color is not necessarily invisible). `currentcolor` is left
+	// alone: color:currentcolor + background-color:currentcolor resolves to the
+	// same color on both sides and is genuinely hidden.
+	if (/^(inherit|initial|unset|revert|revert-layer)$/.test(v)) return null;
 	return v;
 }
 
@@ -114,19 +162,21 @@ function backgroundToken(value: string): string | null {
 /** Concatenate text nodes under an element, skipping non-rendered subtrees. */
 function visibleText(el: any): string {
 	let out = "";
-	const walk = (n: any): void => {
-		if (!n) return;
+	const stack: any[] = [el];
+	while (stack.length > 0) {
+		const n = stack.pop();
+		if (!n) continue;
 		if (n.nodeType === 3) {
 			out += n.textContent ?? "";
-			return;
+			continue;
 		}
 		if (n.nodeType === 1) {
 			const tag = String(n.tagName ?? "").toLowerCase();
-			if (tag === "script" || tag === "style" || tag === "template") return;
-			for (const c of n.childNodes ?? []) walk(c);
+			if (tag === "script" || tag === "style" || tag === "template") continue;
+			const kids = Array.from(n.childNodes ?? []) as any[];
+			for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
 		}
-	};
-	walk(el);
+	}
 	return out;
 }
 
@@ -145,7 +195,7 @@ function hiddenReason(el: any): string | null {
 }
 
 function elementLabel(el: any, suffix?: string): string {
-	const tag = String(el.tagName ?? "").toLowerCase() || "element";
+	const tag = cleanLabel(String(el.tagName ?? "").toLowerCase()) || "element";
 	return suffix ? `${tag} (${suffix})` : tag;
 }
 
@@ -178,8 +228,11 @@ function collectHiddenInputs(document: any, push: PushItem): void {
 			continue;
 		}
 		const name = collapse(el.getAttribute("name") ?? "");
+		// Classify secrets on the full name; only the displayed label is bounded.
 		const value = hiddenInputValue(name, el.getAttribute("value") ?? "");
-		const label = name ? `input[name="${name}"]` : "input[type=hidden]";
+		const label = name
+			? `input[name="${cleanLabel(name)}"]`
+			: "input[type=hidden]";
 		push({ kind: "hidden-input", label, ...(value ? { text: value } : {}) });
 	}
 }
@@ -253,7 +306,9 @@ function contextAround(text: string, index: number): string {
 // 5. Invisible / bidi code points in rendered text, one item per class.
 function collectInvisibleChars(document: any, push: PushItem): void {
 	const root = document.body ?? document.documentElement;
-	const bodyText = visibleText(root);
+	// Redact BEFORE slicing contexts: a ±30-char window can cut off the
+	// `api_key=` prefix and leak a value the field-level redactor would mask.
+	const bodyText = redactSecrets(visibleText(root));
 	if (!bodyText) return;
 	for (const { label, re } of INVISIBLE_CLASSES) {
 		const matcher = new RegExp(re.source, "g");
@@ -279,6 +334,25 @@ function collectInvisibleChars(document: any, push: PushItem): void {
 	}
 }
 
+/**
+ * Apply the same prompt-injection policy the extraction pipeline applies to the
+ * visible body. Warning-severity hits pass through (like the body); redact /
+ * block actions are applied, and if the normalized snippet cannot be located
+ * literally the field is replaced outright (fail closed).
+ */
+function scrubInjectedField(value: string): string {
+	const injection = detectPromptInjection(value);
+	if (!injection.injected || injection.severity === "warning") return value;
+	const actioned = applyInjectionAction(value, injection);
+	// `applyInjectionAction` locates the snippet literally in the raw value; a
+	// homoglyph/zero-width obfuscation matches the normalized text but not the
+	// raw one, in which case the action only prepends a notice. Fail closed.
+	if (detectPromptInjection(actioned).injected) {
+		return `[REDACTED — ${injection.reason}]`;
+	}
+	return actioned;
+}
+
 const DETECTORS: Array<(document: any, push: PushItem) => void> = [
 	collectHiddenInputs,
 	collectHiddenElements,
@@ -301,6 +375,10 @@ export function extractHiddenContent(html: string): HiddenItem[] {
 		if (items.length < MAX_HIDDEN_ITEMS) items.push(item);
 	};
 	for (const detect of DETECTORS) detect(document as any, push);
+	for (const item of items) {
+		item.label = scrubInjectedField(item.label);
+		if (item.text !== undefined) item.text = scrubInjectedField(item.text);
+	}
 	return items;
 }
 
@@ -319,4 +397,39 @@ export function formatHiddenContentSection(
 	}
 	lines.push("");
 	return lines.join("\n");
+}
+
+/** Result of inspecting a fetch for hidden content (or the absence of source). */
+export interface HiddenInspection {
+	items: HiddenItem[];
+	/** `not-inspected` means there was no inline HTML source — not "clean". */
+	status: HiddenInspectionStatus;
+	/** Ready-to-append section (unwrapped); empty when inspected and clean. */
+	section: string;
+}
+
+const NOT_INSPECTED_SECTION =
+	"## Hidden content\n_(not inspected: no inline HTML source for this extraction)_\n";
+
+/**
+ * Inspect inline HTML for hidden content. A missing/empty source is reported
+ * explicitly as `not-inspected` instead of silently returning `[]`, so a
+ * caller can tell "clean page" from "could not inspect".
+ */
+export function inspectHiddenContent(
+	rawHtml: string | undefined | null,
+): HiddenInspection {
+	if (!rawHtml) {
+		return {
+			items: [],
+			status: "not-inspected",
+			section: NOT_INSPECTED_SECTION,
+		};
+	}
+	const items = extractHiddenContent(rawHtml);
+	return {
+		items,
+		status: "inspected",
+		section: formatHiddenContentSection(items),
+	};
 }

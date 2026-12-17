@@ -216,7 +216,7 @@ export const lazyTools: LazyTool[] = [
 			),
 			interactive: boolean("Numbered interactive refs."),
 			reveal: boolean(
-				"Hidden-content section (comments, hidden inputs/elements, invisible chars; markdown output).",
+				"Hidden-content section (markdown output; details.hidden + hiddenStatus=not-inspected when no HTML source).",
 			),
 			start_index: number("Char offset."),
 			max_length: number("Max chars."),

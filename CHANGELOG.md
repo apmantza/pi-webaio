@@ -13,8 +13,11 @@ All notable changes to pi-webaio will be documented in this file.
   `display:none`/`visibility:hidden`, inline `color == background-color` text, and invisible/bidi
   code points. Every snippet is redacted; capped at 50 items; structured list also on
   `details.hidden`. `runLocalExtraction` now returns `rawHtml` on its RSC and Defuddle branches so
-  the section works beyond the Readability path. Empty pages add nothing; a missing HTML source is
-  reported as not inspected rather than silently skipped.
+  the section works beyond the Readability path. Empty pages add nothing; a missing HTML source
+  reports `details.hiddenStatus: "not-inspected"` (e.g. `tinyfish: true` with `format: "text"`)
+  instead of looking like a clean `hidden: []`. The reveal section is response-only and excluded
+  from the saved file, shared content cache, and diff baseline; hidden text also passes through the
+  prompt-injection policy, and inline CSS `!important`/alpha/`clear` edge cases are handled.
 
 ### Changed
 

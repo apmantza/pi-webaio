@@ -23,7 +23,10 @@ import {
 } from "./tui-compat.ts";
 import { redactSecrets } from "../redact.ts";
 import type { OutlineHeading } from "../outline.ts";
-import type { HiddenItem } from "../hidden-content.ts";
+import type {
+	HiddenInspectionStatus,
+	HiddenItem,
+} from "../hidden-content.ts";
 
 /**
  * Markdown theme resolution.
@@ -156,6 +159,8 @@ export type WebfetchDetails = {
 	wordCount?: number;
 	/** `reveal: true` findings (comments, hidden inputs/elements, invisible chars). */
 	hidden?: HiddenItem[];
+	/** Whether inline HTML was available to inspect (distinguishes `[]` clean vs unknown). */
+	hiddenStatus?: HiddenInspectionStatus;
 	/** Short error message for collapsed error view. */
 	errorText?: string;
 	/** 1-line user-facing error summary (red) in TUI. */
@@ -680,7 +685,12 @@ function buildResultMetadataLines(
 	if (details.format && details.format !== "markdown") {
 		rows.push(["Format", details.format]);
 	}
-	if (details.hidden && details.hidden.length > 0) {
+	if (details.hiddenStatus === "not-inspected") {
+		rows.push(["Hidden", "not inspected"]);
+	} else if (details.hiddenStatus === "inspected") {
+		const n = details.hidden?.length ?? 0;
+		rows.push(["Hidden", `${n} item${n === 1 ? "" : "s"}`]);
+	} else if (details.hidden && details.hidden.length > 0) {
 		rows.push([
 			"Hidden",
 			`${details.hidden.length} item${details.hidden.length === 1 ? "" : "s"}`,
