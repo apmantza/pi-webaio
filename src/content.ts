@@ -25,6 +25,8 @@ import {
 	tryArchiveOrgFetch,
 } from "./paywall.ts";
 import { detectPromptInjection, applyInjectionAction } from "./injection.ts";
+import { sanitizeDocument } from "./sanitizer.ts";
+import { debug } from "./debug.ts";
 import { compressHtml } from "./html-compress.ts";
 import { extractClientSideRedirect } from "./client-redirect.ts";
 import {
@@ -307,7 +309,16 @@ export function preCleanHtml(html: string): string {
 	return res ? res.html : html;
 }
 
-/** Single-parse variant: returns both cleaned HTML and its Document to avoid double parseHTML. */
+/**
+ * Single-parse variant: returns both cleaned HTML and its Document to avoid
+ * double parseHTML. After the selector-based noise removal, the reader-
+ * visibility sanitizer removes what a rendered-page reader cannot see
+ * (hidden elements, invisible code points) BEFORE extraction — on this same
+ * Document, so the primary Readability rung and the Defuddle fallback both
+ * consume the sanitized tree. A sanitizer crash must never cost the fetch:
+ * one debug record, then proceed unsanitized (injection detection still
+ * runs downstream on the extracted text).
+ */
 function preCleanHtmlWithDocument(
 	html: string,
 ): { html: string; document: Document } | null {
@@ -316,6 +327,14 @@ function preCleanHtmlWithDocument(
 		document
 			.querySelectorAll(ALL_NOISE_SELECTORS)
 			.forEach((el: Element) => el.remove());
+		try {
+			const removedHidden = sanitizeDocument(document);
+			if (removedHidden > 0) {
+				debug("sanitize", `removed ${removedHidden} reader-hidden element(s)`);
+			}
+		} catch (sanitizerError) {
+			debug("sanitize", "sanitizer failed; proceeding unsanitized:", sanitizerError);
+		}
 		return {
 			html: document.documentElement.outerHTML,
 			// SAFETY: linkedom's Document implements the DOM Document surface required by Readability

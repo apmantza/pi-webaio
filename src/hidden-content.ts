@@ -76,8 +76,12 @@ function cleanLabel(s: string): string {
  * Parse an inline `style` attribute into lowercase property → value, stripping
  * `!important` priority and honoring it when the same property repeats (an
  * `!important` declaration is not overridden by a later normal one).
+ *
+ * Exported for `sanitizer.ts`, which shares this exact grammar so the
+ * report (`reveal: true`) and the removal pass can never disagree about
+ * what a single declaration means.
  */
-function parseStyle(style: string): Record<string, string> {
+export function parseStyle(style: string): Record<string, string> {
 	const out: Record<string, string> = {};
 	const important: Record<string, boolean> = {};
 	for (const part of style.split(";")) {
@@ -286,7 +290,11 @@ const INVISIBLE_CLASSES: Array<{ label: string; re: RegExp }> = [
 	{ label: "bidi-control", re: /[\u202A-\u202E\u2066-\u2069]/g },
 ];
 
-const INVISIBLE_ALL_RE =
+/**
+ * Every code point the reveal report treats as invisible. Exported so the
+ * sanitizer strips exactly the set the report names — one grammar, two consumers.
+ */
+export const INVISIBLE_ALL_RE =
 	/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD\u2066-\u2069]/g;
 
 /** Render invisible code points visibly so an agent can see where they are. */
