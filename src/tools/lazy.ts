@@ -123,7 +123,7 @@ export const lazyTools: LazyTool[] = [
 		label: "Web Search",
 		needsCache: true,
 		description:
-			"Search the web (deduped results with sourceType), or platform index via source: github|reddit|x|grep.app (x partial; grep.app keyless code). DDG/Brave/Yahoo/Bing/Google + bonuses; ~7s cap. Reddit lane: reddit:true.",
+			"Search the web (deduped results with sourceType), or platform index via source: github|reddit|x|grep.app (x partial; grep.app keyless code). ~7s cap — returns whatever is ready. Reddit lane: reddit:true.",
 		promptSnippet: "Search the web, GitHub, Reddit, or X for current information or references",
 		promptGuidelines: [
 			"Use for current/external information.",
@@ -169,10 +169,11 @@ export const lazyTools: LazyTool[] = [
 		name: "aio-webfetch",
 		label: "Web Fetch",
 		description:
-			"Fetch URL(s) to markdown; always cached. query=answer, urls+query=cited, compile=one doc. Controls: outline/budgetTokens/prune/format/summarize(opt-in). Advanced: mode/browser/os/proxy/chunks/pagination/bypass/diff/APIs/reveal.",
+			"Fetch URL(s) to markdown; always cached. query=answer, urls+query=cited, compile=one doc. Controls: outline/budgetTokens/prune/format/summarize(opt-in).",
 		promptSnippet:
 			"aio-webfetch(url|urls, query?, budgetTokens?, …): fetch to markdown, cached. Read saved file for full text.",
 		promptGuidelines: [
+			"`url` (or `urls:[…]` for batches) is the only mandatory parameter — everything else is optional; omit rather than guess.",
 			"Use for specific page(s); aio-webpull for whole sites.",
 			"Read saved file for full content.",
 			"urls:[...]=parallel; +query=cited answer.",
