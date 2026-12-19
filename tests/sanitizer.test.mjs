@@ -82,17 +82,41 @@ test("pipeline output excludes inline-style-hidden text (font-size, opacity, off
 	assert.ok(res.content.includes("Continuous integration"), "visible prose lost");
 });
 
-test("pipeline output excludes inert/popover/closed-dialog text", async () => {
+test("pipeline output excludes popover and closed-dialog text (inert is visible, not hidden)", async () => {
 	__setJinaTransportForTests(async () => null);
 	const html = page(`
 		${article()}
-		<div inert>${INJECTION}</div>
 		<div popover>${INJECTION}</div>
 		<dialog><p>${INJECTION}</p></dialog>
 	`);
 	const res = await runHtmlPipeline(html, URL_OK, URL_OK, undefined, undefined);
 	assert.ok(res.ok, `pipeline failed: ${res.error}`);
 	assert.ok(!res.content.includes(INJECTION), "attribute-hidden text reached the output");
+});
+
+test("inert content is NOT removed: inert disables interaction, not rendering", async () => {
+	// Recurrence: CodeRabbit on PR #246 — `<article inert>` stays visible per spec;
+	// the sanitizer used to delete the whole article.
+	__setJinaTransportForTests(async () => null);
+	const html = page(`
+		${article()}
+		<article inert><p>An inert but fully readable article body.</p></article>
+	`);
+	const res = await runHtmlPipeline(html, URL_OK, URL_OK, undefined, undefined);
+	assert.ok(res.ok, `pipeline failed: ${res.error}`);
+	assert.ok(res.content.includes("inert but fully readable"), "inert (visible) content was wrongly removed");
+});
+
+test("zero-width joiners (ZWJ/ZWNJ) are preserved; zero-width spaces are not", () => {
+	// Recurrence: CodeRabbit on PR #246 — stripping U+200C/U+200D split emoji
+	// ZWJ sequences and broke Persian joining. They are typography, not smuggling.
+	const { document } = parseHTML(
+		`<html><body><p>👨‍👩‍👦 family</p><p>a\u200Bzero</p></body></html>`,
+	);
+	sanitizeDocument(document);
+	const text = document.body.textContent;
+	assert.ok(text.includes("👨‍👩‍👦"), "ZWJ emoji sequence was altered");
+	assert.ok(!text.includes("\u200B"), "zero-width space survived");
 });
 
 test("zero-width characters are stripped from visible text", async () => {
@@ -157,14 +181,16 @@ test("styleHides matches the inline-style hiding table", () => {
 		"font-size:0.5px",
 		"font-size:0.09em",
 		"width:0;height:0;overflow:hidden",
-		"clip:rect(0,0,0,0)",
+		"position:absolute;clip:rect(0,0,0,0)",
 		"clip-path:inset(50% 50% 50% 50%)",
+		"clip-path:inset(50% 0 50% 0)",
 		"clip-path:circle(0)",
 		"transform:scale(0)",
 		"scale:0 0",
 		"text-indent:-9999px",
+		"text-indent:-100%",
 		"left:-100%;position:absolute",
-		"top:-9999px",
+		"position:absolute;top:-9999px",
 		"color:transparent",
 		"color:rgba(0,0,0,0)",
 		"color:#0000",
@@ -179,12 +205,44 @@ test("styleHides matches the inline-style hiding table", () => {
 		"opacity:0.5",
 		"margin-left:8px",
 		"text-indent:2em",
+		"text-indent:-1px",
 		"overflow:hidden",
+		// Statically positioned elements ignore top/left and legacy clip
+		// (CodeRabbit on PR #246: `top:-9999px` on a static paragraph moves nothing).
+		"top:-9999px",
+		"clip:rect(0,0,0,0)",
+		// Partially collapsed shapes stay visible (CodeRabbit on PR #246).
+		"clip-path:inset(50% 0 0 0)",
 		"",
 	];
 	for (const style of visible) {
 		assert.ok(!styleHides(style), `should NOT hide: ${style || "(empty)"}`);
 	}
+});
+
+test("styleHides is linear in the style-value length (ReDoS, CodeRabbit PR #246)", () => {
+	// Recurrence: `clip:` + 64k `a`s — the unanchored `([a-z0-9-]+)\(` matcher retried
+	// at every position (~3.8s at 64k on the pre-fix code, measured by CodeRabbit).
+	// A degenerate value must be refused fast, not honored.
+	const pathological = `clip:${"a".repeat(64_000)}`;
+	const start = process.hrtime.bigint();
+	const verdict = styleHides(pathological);
+	const ms = Number(process.hrtime.bigint() - start) / 1e6;
+	assert.ok(!verdict, "degenerate value must not classify as hidden");
+	assert.ok(ms < 1000, `styleHides took ${ms.toFixed(1)}ms on a degenerate value`);
+});
+
+test("known limitation, pinned: inherited-hiding parent removes an overriding visible child", () => {
+	// Deliberate, documented limitation (pi-dent parity): `font-size:0` parent with a
+	// `font-size:16px` child — the child is readable, but removal is per-element and
+	// the parent classifies as hidden. Deferred: descendant-override inspection is
+	// nontrivial and the dominant font-size:0 case is keyword stuffing. This test
+	// pins the behavior so changing it is a decision, not an accident.
+	const { document } = parseHTML(
+		`<html><body><div style="font-size:0"><p style="font-size:16px">kept?</p></div></body></html>`,
+	);
+	sanitizeDocument(document);
+	assert.ok(!document.body.textContent.includes("kept?"), "limitation changed — update the module doc");
 });
 
 test("HIDDEN_CLASS_TOKENS is a fail-closed known-good list", () => {

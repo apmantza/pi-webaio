@@ -18,12 +18,29 @@
 // Scope is deliberately inline-HTML only (no external stylesheet
 // resolution), mirroring `hidden-content.ts`: a detector or remover that
 // guesses from CSS files would over-fire to the point of noise. The
-// predicates are shared with the reveal report through `parseStyle` and
-// `INVISIBLE_ALL_RE` so the two can never disagree about what "hidden"
-// means. Color==background text is NOT removed here — that stays a
+// predicates are shared with the reveal report through `parseStyle` so
+// the two can never disagree about what "hidden" means.
+// Color==background text is NOT removed here — that stays a
 // report-only finding of `reveal: true`, matching pi-dent's sanitizer.
+//
+// Known limitation (CodeRabbit PR #246, deferred deliberately): inherited
+// text properties (font-size, color, opacity) classify per-element, so a
+// hidden parent with a visible overriding child (font-size:0 + 16px child)
+// removes the child too. Pinned by test; descendant-override inspection is
+// nontrivial and the dominant font-size:0 case is keyword stuffing.
 
-import { parseStyle, INVISIBLE_ALL_RE } from "./hidden-content.ts";
+import { parseStyle } from "./hidden-content.ts";
+
+/**
+ * Code points the sanitizer strips from visible text. Local on purpose: the
+ * shared `INVISIBLE_ALL_RE` includes U+200C/U+200D (ZWNJ/ZWJ), which are
+ * typography (emoji joining, Persian) — stripping them changes the text
+ * (CodeRabbit PR #246). The reveal report keeps the full set (report-only);
+ * removal gets the safe subset. Zero-width spaces, bidi controls and soft
+ * hyphens still strip.
+ */
+const SANITIZER_INVISIBLE_RE =
+	/[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD\u2066-\u2069]/g;
 
 /**
  * Class/id tokens that hide an element in every mainstream framework's
@@ -78,11 +95,19 @@ function cssNumber(text: string | undefined): CssNumber | undefined {
 	return { value: Number(match[1]), unit: match[2] ?? "" };
 }
 
+/** Longest single-property value whose function arguments are honored (ReDoS cap). */
+const MAX_FUNCTION_VALUE_CHARS = 512;
+
 /** Arguments of the first `name(…)` function(s) in a value, split on commas/slashes/spaces. */
 function functionArgs(
 	value: string,
 	names: readonly string[],
 ): string[][] {
+	// Degenerate values are refused, not honored: `clip:` + 64k `a`s drove the
+	// unanchored `([a-z0-9-]+)\(` matcher quadratic (~3.8s at 64k, CodeRabbit PR
+	// #246, CWE-1333). A single declaration never needs this many characters, and
+	// refusing fails toward keeping content.
+	if (value.length > MAX_FUNCTION_VALUE_CHARS) return [];
 	const out: string[][] = [];
 	const pattern = /([a-z0-9-]+)\(([^)]*)\)/g;
 	for (const match of value.matchAll(pattern)) {
@@ -148,13 +173,32 @@ function hidesClip(value: string): boolean {
 }
 
 function hidesClipPath(value: string): boolean {
-	const inset = functionArgs(value, ["inset"]).some((args) =>
-		args.some((arg) => {
-			const n = cssNumber(arg);
-			return n !== undefined && n.unit === "%" && n.value >= 50;
-		}),
-	);
+	// inset(…) collapses only when opposing PERCENTAGE insets sum to ≥100% —
+	// `inset(50% 0 0 0)` leaves the lower half visible (CodeRabbit PR #246).
+	const inset = functionArgs(value, ["inset"]).some((args) => hidesInset(args));
 	return inset || functionArgs(value, ["circle", "ellipse"]).some((args) => isZero(args[0]));
+}
+
+/** A percentage value, or undefined when the arg is not a percentage. */
+function pct(arg: string | undefined): number | undefined {
+	const n = cssNumber(arg);
+	return n !== undefined && n.unit === "%" ? n.value : undefined;
+}
+
+/** Whether an `inset(…)` argument list collapses the shape (t+b ≥ 100% or l+r ≥ 100%). */
+function hidesInset(args: string[]): boolean {
+	if (args.length === 0 || args.length > 4) return false;
+	// CSS inset shorthand: 1=all, 2=t/b l/r, 3=t l/r b, 4=t r b l.
+	const top = args[0]!;
+	const right = args[1] ?? args[0]!;
+	const bottom = args[2] ?? args[0]!;
+	const left = args[3] ?? right;
+	const tb1 = pct(top);
+	const tb2 = pct(bottom);
+	if (tb1 !== undefined && tb2 !== undefined && tb1 + tb2 >= 100) return true;
+	const lr1 = pct(left);
+	const lr2 = pct(right);
+	return lr1 !== undefined && lr2 !== undefined && lr1 + lr2 >= 100;
 }
 
 function hidesTransform(value: string): boolean {
@@ -170,9 +214,11 @@ const OVERFLOW_PROPERTIES = ["overflow", "overflow-x", "overflow-y"];
 /**
  * Whether an inline `style` value hides its element: display/visibility,
  * content-visibility, near-zero opacity or font-size, zero size with
- * clipped overflow, clip/clip-path collapse, zero scale, negative
- * text-indent, far-offscreen offsets, or a transparent text color.
- * Exported for offline tests of the table itself.
+ * clipped overflow, clip/clip-path collapse, zero scale, far-offscreen
+ * text-indent, positioned offscreen offsets, or a transparent text color.
+ * `clip:` and `top/left/…` offsets require position:absolute/fixed to apply
+ * at all (CodeRabbit PR #246); text-indent hides only at genuine replacement
+ * magnitudes (≤-999 absolute, ≤-100%). Exported for offline tests.
  */
 export function styleHides(style: string): boolean {
 	if (!style) return false;
@@ -185,13 +231,19 @@ export function styleHides(style: string): boolean {
 	if (hidesFontSize(get("font-size"))) return true;
 	const clipped = OVERFLOW_PROPERTIES.some((p) => ["hidden", "clip"].includes(get(p)));
 	if (clipped && SIZE_PROPERTIES.some((p) => isZero(get(p)))) return true;
-	if (hidesClip(get("clip"))) return true;
+	// Legacy `clip` and `top/right/bottom/left` apply only to positioned elements.
+	const positioned = get("position") === "absolute" || get("position") === "fixed";
+	if (positioned && hidesClip(get("clip"))) return true;
 	if (hidesClipPath(get("clip-path"))) return true;
 	if (hidesTransform(get("transform"))) return true;
 	if (isZero(get("scale").split(" ")[0])) return true;
 	const indent = cssNumber(get("text-indent"));
-	if (indent !== undefined && indent.value < 0) return true;
-	if (OFFSET_PROPERTIES.some((p) => hidesOffset(get(p)))) return true;
+	if (indent !== undefined) {
+		// Only genuine offscreen replacement hides: -1px is a typographic outdent.
+		const far = indent.unit === "%" ? indent.value <= -100 : indent.value <= -999;
+		if (far) return true;
+	}
+	if (positioned && OFFSET_PROPERTIES.some((p) => hidesOffset(get(p)))) return true;
 	return hidesColor(get("color"));
 }
 
@@ -205,7 +257,7 @@ function attr(el: any, name: string): string | null {
 function isHiddenFromReader(el: any): boolean {
 	if (attr(el, "hidden") !== null) return true;
 	if ((attr(el, "aria-hidden") ?? "").toLowerCase() === "true") return true;
-	if (attr(el, "inert") !== null) return true;
+	// `inert` disables interaction but not rendering (CodeRabbit PR #246) — NOT a hiding signal.
 	if (attr(el, "popover") !== null) return true;
 	const tag = String(el.tagName ?? "").toLowerCase();
 	if (tag === "dialog" && attr(el, "open") === null) return true;
@@ -236,11 +288,11 @@ export function sanitizeDocument(document: any): number {
 		if (!node) continue;
 		if (node.nodeType === 3) {
 			const text = node.textContent ?? "";
-			if (text && INVISIBLE_ALL_RE.test(text)) {
+			if (text && SANITIZER_INVISIBLE_RE.test(text)) {
 				// `test` with a /g regex advances lastIndex; reset it (a
 				// module-level /g reused across calls must stay position-free).
-				INVISIBLE_ALL_RE.lastIndex = 0;
-				node.textContent = text.replace(INVISIBLE_ALL_RE, "");
+				SANITIZER_INVISIBLE_RE.lastIndex = 0;
+				node.textContent = text.replace(SANITIZER_INVISIBLE_RE, "");
 			}
 			continue;
 		}
