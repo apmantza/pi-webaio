@@ -28,8 +28,8 @@ import assert from "node:assert/strict";
 import {
 	splitPrunedDisplay,
 	displayBodyForFormat,
-	projectResultsForPrune,
 } from "../src/tools/webfetch.ts";
+import { summarizeResults } from "../src/tools/utils.ts";
 import { estimateTokens } from "../src/token-count.ts";
 import { registerWebfetchTool } from "../src/tools/webfetch.ts";
 import { getStoredContent, normalizeCacheKey, sessionStore } from "../src/session-store.ts";
@@ -207,105 +207,42 @@ test("#171 follow-up: without prune, chunks still cover the whole page", () => {
 	);
 });
 
-// ─── CodeRabbit on #172 (thread 2): multi-URL mode ignored `prune` ──────
+// ─── Session persistence: metadata-only summaries ───────────────────
 //
-// `details: { results }` returns each worker result, and every result carries
-// `body: formatted.body` — the FULL markdown. Nothing in the multi-URL path ever
-// consulted `prune`, so on a batch fetch the knob did nothing whatsoever: the
-// agent asked for a 300-token-per-page reduction and got every page whole.
+// `details` is persisted to pi session files, which are unbounded growth.
+// The multi-URL path used to persist every worker result verbatim — body,
+// chunks and diff text included — so one batch fetch added megabytes to the
+// session. Persisting compact summaries keeps persistence metadata-only.
+// The durable record of page text stays in the saved markdown file and the
+// content cache — this seam never touches it.
 //
-// The projection must CLONE. The original result objects are what the file write,
-// the content cache and chunking read, so mutating them in place would reintroduce
-// exactly the #171 defect from the other side.
-//
-// Recurrence prevented: `prune` silently doing nothing on `urls: [...]` fetches.
+// Recurrence prevented: batch `details` carrying full page bodies.
 
-test("#171 follow-up: multi-URL results are projected with bounded bodies", () => {
+test("session persistence carries compact summaries, never page text", () => {
 	const results = [
-		{ ok: true, url: "https://a.test/x", body: twoSectionBody() },
-		{ ok: true, url: "https://b.test/y", body: twoSectionBody() },
+		{ ok: true, url: "https://a.test/x", body: twoSectionBody(), format: "markdown", title: "Title X", length: 321 },
+		{ ok: true, url: "https://b.test/y", body: twoSectionBody(), format: "json" },
+		{ ok: false, url: "https://c.test/z", error: "404" },
 	];
-	const projected = projectResultsForPrune(results, 300, undefined);
-
-	assert.equal(projected.length, 2);
-	for (const r of projected) {
-		assert.ok(
-			!/dropme/.test(r.body),
-			`the returned body for ${r.url} still carries the dropped section`,
-		);
+	const summaries = summarizeResults(results);
+	assert.equal(summaries.length, 3);
+	for (const s of summaries) {
+		assert.equal(typeof s.charCount, "number");
+		assert.equal(typeof s.url, "string");
+		assert.ok(!("body" in s), "a summary must never carry the body");
+		assert.ok(!("content" in s), "a summary must never carry content");
+		assert.ok(!("diffResult" in s), "a summary must never carry diffResult");
+		assert.ok(!("chunks" in s), "a summary must never carry chunks");
+		assert.ok(!("outline" in s), "a summary must never carry outline");
 	}
-	// The originals must be untouched: they feed the file write and the cache.
-	for (const r of results) {
-		assert.ok(
-			/dropme/.test(r.body),
-			`projecting mutated the original result for ${r.url} — that is the #171 defect again`,
-		);
-	}
+	assert.equal(summaries[0].ok, true);
+	assert.equal(summaries[0].title, "Title X");
+	assert.equal(summaries[0].charCount, 321);
+	assert.equal(summaries[1].format, "json");
+	assert.equal(summaries[2].ok, false);
+	assert.equal(summaries[2].error, "404");
 });
 
-test("#171 follow-up: no prune means results are returned as-is", () => {
-	const results = [{ ok: true, url: "https://a.test/x", body: twoSectionBody() }];
-	assert.equal(projectResultsForPrune(results, undefined, undefined), results);
-});
-
-test("#171 follow-up: failed results pass through untouched", () => {
-	const results = [{ ok: false, url: "https://a.test/x", error: "404" }];
-	const projected = projectResultsForPrune(results, 300, undefined);
-	assert.deepEqual(projected, results);
-});
-
-// ─── CodeRabbit on #172 round 2 ───────────────────────────────────────
-
-// Thread 1: `pruneMarkdown` is a MARKDOWN pruner. Running it over serialized
-// JSON or raw HTML can invalidate the document (cutting mid-structure), which is
-// the same reason `budgetTokens` is documented as markdown-only. An absent
-// format means the default markdown path.
-test("#172: prune never touches non-markdown result bodies", () => {
-	const json = `{"a":1,"b":"${"x".repeat(4000)}"}`;
-	const results = [
-		{ ok: true, url: "https://a.test/1", body: json, format: "json" },
-		{ ok: true, url: "https://a.test/2", body: `<p>${"y".repeat(4000)}</p>`, format: "html" },
-		{ ok: true, url: "https://a.test/3", body: "z".repeat(4000), format: "text" },
-		{ ok: true, url: "https://a.test/4", body: "w".repeat(4000), format: "raw" },
-	];
-	const projected = projectResultsForPrune(results, 300, undefined);
-	projected.forEach((r, i) => {
-		assert.equal(
-			r.body,
-			results[i].body,
-			`${results[i].format} body was pruned — trimming a raw document mid-structure yields an unusable artifact`,
-		);
-	});
-});
-
-test("#172: an absent format is the default markdown path and IS pruned", () => {
-	const results = [{ ok: true, url: "https://a.test/x", body: twoSectionBody() }];
-	const projected = projectResultsForPrune(results, 300, undefined);
-	assert.ok(!/dropme/.test(projected[0].body));
-});
-
-// Thread 2: the worker populates BOTH `body` and `diffResult` from the same diff
-// text. Bounding only `body` left the structured result still exposing the text
-// `prune` removed.
-test("#172: a projected result bounds diffResult alongside body", () => {
-	const results = [
-		{
-			ok: true,
-			url: "https://a.test/x",
-			body: twoSectionBody(),
-			diffResult: twoSectionBody(),
-			format: "markdown",
-		},
-	];
-	const projected = projectResultsForPrune(results, 300, undefined);
-	assert.ok(!/dropme/.test(projected[0].body), "body should be bounded");
-	assert.ok(
-		!/dropme/.test(projected[0].diffResult),
-		"diffResult still carries the text `prune` removed — the structured result contradicts the body",
-	);
-	// The original must still hold both, untouched, for the durable record.
-	assert.ok(/dropme/.test(results[0].diffResult));
-});
 
 // ─── Review round 3, P1: the single-URL path pruned non-markdown ──────
 //
@@ -361,10 +298,10 @@ test("#172: no prune request returns the body unchanged for every format", () =>
 // ─── Review round 4: `chunks` honoured `prune` but not `budgetTokens` ──
 //
 // `budgetTokens` is documented as a hard ceiling on what the agent is handed.
-// `chunks: true` puts every chunk body into `details.chunks`, which is returned
-// too — and the chunk source was the full body, bounded only by `prune`. So
-// `budgetTokens: 300` with `chunks: true` returned a chunk list far above 300
-// tokens while the tool claimed it had fitted.
+// `chunks: true` puts every chunk body into the agent-visible output, which is
+// returned too — and the chunk source was the full body, bounded only by `prune`.
+// So `budgetTokens: 300` with `chunks: true` returned a chunk list far above
+// 300 tokens while the tool claimed it had fitted.
 //
 // Recurrence prevented: a knob that bounds one returned surface and not another,
 // so the documented ceiling is false for the larger surface.
