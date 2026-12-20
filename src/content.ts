@@ -1013,7 +1013,7 @@ async function downloadToTemp(
 	// raw value. A bare percent-encoded payload (non-compliant but seen in the wild)
 	// is accepted too. The plain form is parsed separately, byte-literal, never decoded.
 	const starMatch = contentDisposition.match(
-		/filename\*\s*=\s*(?:"?[^'\s]+\s*'[^']*'\s*"?|"?)([^";]+)/i,
+		/filename\*\s*=\s*(?:\x22?[^\x27\s]+\s*\x27[^\x27]*\x27\s*\x22?|\x22?)([^\x22;]+)/i,
 	);
 	if (starMatch && starMatch[1] !== undefined) {
 		try {
@@ -1024,7 +1024,7 @@ async function downloadToTemp(
 	} else {
 		// Plain form is byte-literal: no percent-decoding (a literal "%" in the
 		// name is not a marker for anything).
-		const plainMatch = contentDisposition.match(/filename\s*=\s*"?([^";]+)"?/i);
+		const plainMatch = contentDisposition.match(/filename\s*=\s*\x22?([^\x22;]+)\x22?/i);
 		if (plainMatch && plainMatch[1] !== undefined) {
 			filename = plainMatch[1].trim();
 		}
