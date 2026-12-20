@@ -93,6 +93,7 @@ import {
 	normalizeFetchTarget,
 	runInBatches,
 	safeResolveInBaseTemp,
+	summarizeResults,
 } from "./utils.ts";
 import { stripWrapper } from "../markdown-frontmatter.ts";
 import { queryIndex } from "../webquery-index.ts";
@@ -497,20 +498,6 @@ export function maybeChunkMarkdown(
 }
 
 /**
- * Issue #171 follow-up (CodeRabbit on #172): bound the bodies the multi-URL path
- * hands back.
- *
- * `details: { results }` carries every worker result, and each result carries
- * `body: formatted.body` — the FULL markdown. Nothing in that path consulted
- * `prune`, so a batch fetch ignored the knob entirely.
- *
- * CLONE, never mutate: the original result objects are what the file write, the
- * content cache and chunking read, so mutating them in place would reintroduce
- * the #171 defect from the opposite side.
- *
- * Exported for unit testing.
- */
-/**
  * Bound a body for DISPLAY, honouring the format contract.
  *
  * `pruneMarkdown` is a MARKDOWN pruner: trimming serialized JSON or raw HTML
@@ -533,34 +520,6 @@ export function displayBodyForFormat(
 		return { pruned: false, returned: body };
 	}
 	return splitPrunedDisplay(body, pruneTokens, query);
-}
-
-export function projectResultsForPrune<
-	T extends {
-		ok?: boolean;
-		body?: string;
-		format?: string;
-		diffResult?: string;
-	},
->(results: readonly T[], pruneTokens: number | undefined, query?: string): T[] {
-	if (!pruneTokens || pruneTokens <= 0) return results as T[];
-	return results.map((r) => {
-		if (!r.ok || typeof r.body !== "string") return r;
-		const split = displayBodyForFormat(r.body, r.format, pruneTokens, query);
-		if (!split.pruned) return r;
-		const projected: T = { ...r, body: split.returned };
-		// The worker populates BOTH `body` and `diffResult` from the same diff
-		// text, so bounding only `body` left the structured result still exposing
-		// the text `prune` removed.
-		if (typeof r.diffResult === "string") {
-			projected.diffResult = splitPrunedDisplay(
-				r.diffResult,
-				pruneTokens,
-				query,
-			).returned;
-		}
-		return projected;
-	});
 }
 
 /** Default number of top chunks returned in answer mode. */
@@ -2459,12 +2418,11 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 								},
 							],
 							details: {
-								results,
+								resultSummaries: summarizeResults(results),
 								...(localKnowledge ? { localKnowledge } : {}),
 								browser,
 								os,
 								proxy,
-								multiAnswer: ranked,
 								multiAnswerQuery,
 								summarized: false,
 								status: "done",
@@ -2580,11 +2538,7 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 				return {
 					content: [{ type: "text", text: lines.join("\n") + localKnowledgeNote }],
 					details: {
-						results: projectResultsForPrune(
-							results,
-							params.prune as number | undefined,
-							params.query as string | undefined,
-						),
+						resultSummaries: summarizeResults(results),
 						...(localKnowledge ? { localKnowledge } : {}),
 						browser,
 						os,
@@ -2598,7 +2552,6 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 						succeeded: details.succeeded,
 						failed: details.failed,
 						format: "markdown",
-						chunks: Object.fromEntries(chunksByUrl),
 					},
 				};
 			} finally {

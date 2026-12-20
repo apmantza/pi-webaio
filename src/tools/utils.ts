@@ -334,3 +334,54 @@ export async function runPullFromQueue(
 
 	await Promise.all(Array.from({ length: concurrency }, () => worker()));
 }
+
+// ─── Session-persisted result summaries ──────────────────────────────
+//
+// Tool `details` is persisted to pi session files, which are unbounded
+// growth. The multi-URL path used to persist every worker result verbatim —
+// the FULL markdown body, RAG chunks and outline included — so a single
+// batch fetch could add megabytes to the session. These helpers keep
+// persistence metadata-only. The durable record of page text stays in the
+// saved markdown file and the content cache (aio-webcontent/aio-webresult).
+
+export interface CompactResultSummary {
+	url: string;
+	ok: boolean;
+	format: string;
+	title?: string;
+	/** Chars of the formatted/display body (or `length` when set). */
+	charCount: number;
+	wordCount?: number;
+	error?: string;
+	outPath?: string;
+	filePath?: string;
+	fileSize?: number;
+	mimeType?: string;
+	responseId?: string;
+}
+
+export function summarizeResult(r: any): CompactResultSummary {
+	const ok = r?.ok === true;
+	const body =
+		typeof r?.body === "string" ? r.body : typeof r?.content === "string" ? r.content : "";
+	const length = typeof r?.length === "number" ? r.length : body.length;
+	const out: CompactResultSummary = {
+		url: typeof r?.url === "string" ? r.url : "",
+		ok,
+		format: typeof r?.format === "string" ? r.format : "markdown",
+		charCount: length,
+	};
+	if (typeof r?.title === "string" && r.title) out.title = r.title;
+	if (typeof r?.wordCount === "number") out.wordCount = r.wordCount;
+	if (!ok && typeof r?.error === "string") out.error = r.error;
+	if (typeof r?.outPath === "string") out.outPath = r.outPath;
+	if (typeof r?.filePath === "string") out.filePath = r.filePath;
+	if (typeof r?.fileSize === "number") out.fileSize = r.fileSize;
+	if (typeof r?.mimeType === "string") out.mimeType = r.mimeType;
+	if (typeof r?.responseId === "string") out.responseId = r.responseId;
+	return out;
+}
+
+export function summarizeResults(results: readonly any[]): CompactResultSummary[] {
+	return results.map(summarizeResult);
+}

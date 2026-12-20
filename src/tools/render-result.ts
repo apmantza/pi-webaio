@@ -23,6 +23,7 @@ import {
 } from "./tui-compat.ts";
 import { redactSecrets } from "../redact.ts";
 import type { OutlineHeading } from "../outline.ts";
+import type { CompactResultSummary } from "./utils.ts";
 import type {
 	HiddenInspectionStatus,
 	HiddenItem,
@@ -145,6 +146,9 @@ export type WebfetchDetails = {
 	filePath?: string;
 	fileSize?: number;
 	mimeType?: string;
+
+	// ── Session-persisted per-URL result list (metadata only, no bodies) ──
+	resultSummaries?: CompactResultSummary[];
 
 	// ── Renderer-only fields ──
 	/** Preview body for the rendered result view. Large full bodies stay in tool content/storage. */

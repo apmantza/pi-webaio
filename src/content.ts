@@ -2,7 +2,7 @@
 // Extracted from index.ts. HTML cleaning, Readability, Defuddle, PDF,
 // JSON, RSC extraction, alternate links, and bot protection fallback.
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseHTML } from "linkedom";
 import { Readability } from "@mozilla/readability";
@@ -874,14 +874,40 @@ export function finalizePullResult(
 
 // ─── Alternate link fallback ──────────────────────────────────────
 
+/**
+ * Injectable network primitives for the fetch/extraction pipeline.
+ *
+ * Production callers use `runtimePipelineDeps` (the real wreq-js ladder,
+ * Playwright fallback and buffer fetch). Tests pass fakes of these three
+ * primitives so the pipeline paths that route through them — verticals,
+ * bot-block detection, browser escalation, stale-serve — can be exercised
+ * offline. Other network paths stay runtime-only and are NOT covered by
+ * this seam: the Jina proxy reader (stubbed per-suite via
+ * `__setJinaTransportForTests`), the GitHub pipeline, the Wayback fallback
+ * and the paywall bypass chain. Not a public API: do not construct it
+ * outside the source tree; the default argument keeps every caller one line.
+ */
+export interface PipelineDeps {
+	smartFetch: typeof smartFetch;
+	fetchBuffer: typeof fetchBuffer;
+	fetchWithPlaywright: typeof fetchWithPlaywright;
+}
+
+export const runtimePipelineDeps: PipelineDeps = {
+	smartFetch,
+	fetchBuffer,
+	fetchWithPlaywright,
+};
+
 async function tryAlternateLinks(
 	rawHtml: string,
 	baseUrl: string,
 	opts: FetchOpts | undefined,
+	deps: PipelineDeps = runtimePipelineDeps,
 ): Promise<PullResult | null> {
 	const altLinks = extractAlternateLinks(rawHtml, baseUrl);
 	for (const altUrl of altLinks.slice(0, 3)) {
-		const altRes = await smartFetch(altUrl, {
+		const altRes = await deps.smartFetch(altUrl, {
 			...opts,
 			headers: {
 				Accept: "application/json,text/plain,*/*;q=0.8",
@@ -907,6 +933,71 @@ async function tryAlternateLinks(
 
 // ─── Binary download ────────────────────────────────────────────────
 
+/**
+ * Normalize a filename into a path-safe basename: strip diacritics,
+ * collapse path separators, and replace anything outside [A-Za-z0-9._-]
+ * with `_`. No directory components survive — the caller always joins the
+ * result under BASE_TEMP/downloads.
+ */
+export function sanitizeDownloadFilename(value: string): string {
+	const cleaned = value
+		.normalize("NFD")
+		.replace(/[\u0300-\u036f]/g, "")
+		.replace(/^[\s.]+/, "")
+		.replace(/[\\/]+/g, "_")
+		.replace(/[^A-Za-z0-9._-]+/g, "_")
+		.replace(/_+/g, "_")
+		.replace(/^[._-]+/, "")
+		.replace(/[._-]+$/, "");
+	return cleaned || "download";
+}
+
+/**
+ * Write `buffer` to `path` with exclusive create, 0600 mode, and partial-file
+ * cleanup on failure. EEXIST is rethrown so the caller can retry with a fresh
+ * name — we must never overwrite an existing download (same-name downloads
+ * from different URLs are distinct artifacts). EEXIST is rethrown as-is so
+ * the caller can distinguish it from a real write failure.
+ */
+async function writeExclusiveDownload(path: string, buffer: Buffer): Promise<void> {
+	try {
+		await writeFile(path, buffer, { mode: 0o600, flag: "wx" });
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException | undefined)?.code !== "EEXIST") {
+			await unlink(path).catch(() => {});
+		}
+		throw err;
+	}
+}
+
+const DOWNLOAD_MAX_NAME_ATTEMPTS = 20;
+
+/**
+ * Atomically allocate a fresh name in `dir` and write the buffer there.
+ * Retries `stem-N.ext` up to DOWNLOAD_MAX_NAME_ATTEMPTS times before giving up.
+ */
+async function allocateExclusiveDownload(
+	dir: string,
+	filename: string,
+	buffer: Buffer,
+): Promise<{ filePath: string; filename: string }> {
+	const dot = filename.lastIndexOf(".");
+	const stem = dot > 0 ? filename.slice(0, dot) : filename;
+	const ext = dot > 0 ? filename.slice(dot) : "";
+	for (let attempt = 0; attempt < DOWNLOAD_MAX_NAME_ATTEMPTS; attempt++) {
+		const candidate = attempt === 0 ? filename : `${stem}-${attempt}${ext}`;
+		const filePath = join(dir, candidate);
+		try {
+			await writeExclusiveDownload(filePath, buffer);
+			return { filePath, filename: candidate };
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException | undefined)?.code === "EEXIST") continue;
+			throw err;
+		}
+	}
+	throw new Error(`Could not allocate a unique download filename for ${filename}`);
+}
+
 async function downloadToTemp(
 	buffer: Buffer,
 	contentType: string,
@@ -914,12 +1005,28 @@ async function downloadToTemp(
 	url: string,
 ): Promise<PullResult> {
 	let filename = "";
-	const cdMatch = contentDisposition.match(/filename\*?=(?:UTF-8'')?([^;]+)/i);
-	if (cdMatch) {
+	// RFC 6266: the filename* form (percent-encoded, always UTF-8) wins over the plain
+	// form, whatever order the header lists them in. The value is `charset ' language '
+	// payload` — strip the whole prefix (any charset/language; compliant servers send
+	// UTF-8, a non-UTF-8 charset is an accepted residual: the prefix is stripped but the
+	// payload is kept raw) — then decode the payload once. If decoding fails, keep the
+	// raw value. A bare percent-encoded payload (non-compliant but seen in the wild)
+	// is accepted too. The plain form is parsed separately, byte-literal, never decoded.
+	const starMatch = contentDisposition.match(
+		/filename\*\s*=\s*(?:"?[^'\s]+\s*'[^']*'\s*"?|"?)([^";]+)/i,
+	);
+	if (starMatch && starMatch[1] !== undefined) {
 		try {
-			filename = decodeURIComponent(cdMatch[1]!.trim().replace(/^"|"$/g, ""));
+			filename = decodeURIComponent(starMatch[1].trim());
 		} catch {
-			filename = cdMatch[1]!.trim().replace(/^"|"$/g, "");
+			filename = starMatch[1].trim();
+		}
+	} else {
+		// Plain form is byte-literal: no percent-decoding (a literal "%" in the
+		// name is not a marker for anything).
+		const plainMatch = contentDisposition.match(/filename\s*=\s*"?([^";]+)"?/i);
+		if (plainMatch && plainMatch[1] !== undefined) {
+			filename = plainMatch[1].trim();
 		}
 	}
 	if (!filename) {
@@ -931,20 +1038,23 @@ async function downloadToTemp(
 			filename = "download";
 		}
 	}
-	filename = filename.replace(/[^a-zA-Z0-9._-]/g, "_");
+	filename = sanitizeDownloadFilename(filename);
 
 	const dir = join(BASE_TEMP, "downloads");
 	await mkdir(dir, { recursive: true });
-	const filePath = join(dir, filename);
-	await writeFile(filePath, buffer);
+	const { filePath, filename: uniqueFilename } = await allocateExclusiveDownload(
+		dir,
+		filename,
+		buffer,
+	);
 
-	const ext = filename.split(".").pop() || "";
+	const ext = uniqueFilename.split(".").pop() || "";
 	const typeLabel = ext.toUpperCase() || contentType.split("/").pop() || "file";
 
 	return {
 		ok: true,
 		url,
-		title: `📦 ${filename} (${typeLabel}, ${buffer.length} bytes)`,
+		title: `📦 ${uniqueFilename} (${typeLabel}, ${buffer.length} bytes)`,
 		content: `Downloaded to \`${filePath}\` (${buffer.length} bytes, ${typeLabel})`,
 		filePath,
 	};
@@ -980,11 +1090,12 @@ async function maybeFollowClientRedirect(
 	finalUrl: string,
 	opts: FetchOpts | undefined,
 	_redirectCount: number,
+	deps: PipelineDeps = runtimePipelineDeps,
 ): Promise<PullResult | null> {
 	if (_redirectCount >= MAX_CLIENT_REDIRECTS) return null;
 	const redirectTarget = extractClientSideRedirect(text, finalUrl);
 	if (!redirectTarget) return null;
-	return pullPage(redirectTarget, opts, _redirectCount + 1);
+	return pullPage(redirectTarget, opts, _redirectCount + 1, undefined, deps);
 }
 
 /**
@@ -1003,6 +1114,7 @@ async function reprocessViaBypass(
 		paywall?: { paywalled?: boolean; confidence?: number };
 	} | null,
 	note: string,
+	deps: PipelineDeps = runtimePipelineDeps,
 ): Promise<PullResult | null> {
 	if (!bypassed?.ok || !bypassed.text || bypassed.paywall?.paywalled)
 		return null;
@@ -1011,6 +1123,7 @@ async function reprocessViaBypass(
 		opts,
 		_redirectCount,
 		bypassed.text,
+		deps,
 	);
 	if (!bypassedResult.ok) return null;
 	return finalizePullResult({
@@ -1027,10 +1140,11 @@ export async function runHtmlPipeline(
 	url: string,
 	_opts: FetchOpts | undefined,
 	redirectNotice: string | undefined,
+	deps: PipelineDeps = runtimePipelineDeps,
 ): Promise<PullResult> {
 	const redirectTarget = extractClientSideRedirect(text, finalUrl);
 	if (redirectTarget) {
-		return pullPage(redirectTarget, _opts, 1);
+		return pullPage(redirectTarget, _opts, 1, undefined, deps);
 	}
 
 	const hookedText = await runAfterFetchHooks(url, {
@@ -1084,7 +1198,7 @@ export async function runHtmlPipeline(
 	}
 
 	if (wordCount(chosen.content || "") < MIN_ALTERNATE_FALLBACK_WORDS) {
-		const alt = await tryAlternateLinks(hookedText, finalUrl, _opts);
+		const alt = await tryAlternateLinks(hookedText, finalUrl, _opts, deps);
 		if (alt) return finalizePullResult(alt, redirectNotice);
 	}
 	return finalizePullResult(chosen, redirectNotice);
@@ -1237,6 +1351,7 @@ async function pullPage(
 	opts?: FetchOpts,
 	_redirectCount = 0,
 	htmlOverride?: string,
+	deps: PipelineDeps = runtimePipelineDeps,
 ): Promise<PullResult> {
 	let redirectNotice: string | undefined;
 
@@ -1249,10 +1364,11 @@ async function pullPage(
 			finalUrl,
 			opts,
 			_redirectCount,
+			deps,
 		);
 		if (redirected) return redirected;
 
-		return runHtmlPipeline(text, finalUrl, url, opts, redirectNotice);
+		return runHtmlPipeline(text, finalUrl, url, opts, redirectNotice, deps);
 	}
 
 	// Pre-flight secret scan — surface a clear security error instead of
@@ -1282,7 +1398,7 @@ async function pullPage(
 		if (gh) return finalizePullResult(gh, redirectNotice);
 	}
 
-	const binPeek = await fetchBuffer(url, opts);
+	const binPeek = await deps.fetchBuffer(url, opts);
 	if (binPeek && binPeek.status < 400) {
 		const headBytes = binPeek.buffer.subarray(0, 1024);
 		// A PDF is a PDF by its magic bytes, not by its extension: arXiv serves the
@@ -1329,7 +1445,7 @@ async function pullPage(
 		};
 	}
 
-	let res = await smartFetch(url, {
+	let res = await deps.smartFetch(url, {
 		...opts,
 		headers: {
 			Accept:
@@ -1373,7 +1489,7 @@ async function pullPage(
 				snippet4096.includes("just a moment") ||
 				snippet4096.includes("cf-chl-bypass"));
 		if (isCf403) {
-			const cfRes = await smartFetch(url, {
+			const cfRes = await deps.smartFetch(url, {
 				...opts,
 				headers: {
 					Accept:
@@ -1453,7 +1569,7 @@ async function pullPage(
 	}
 
 	if (ct.includes("application/pdf")) {
-		const bin = await fetchBuffer(url, opts);
+		const bin = await deps.fetchBuffer(url, opts);
 		if (bin) {
 			const pdf = await extractPDF(bin.buffer, url);
 			if (pdf) return finalizePullResult(pdf);
@@ -1504,11 +1620,12 @@ async function pullPage(
 			finalUrl,
 			opts,
 			_redirectCount,
+			deps,
 		);
 		if (redirected) return redirected;
 	}
 
-	return runHtmlPipeline(text, finalUrl, url, opts, redirectNotice);
+	return runHtmlPipeline(text, finalUrl, url, opts, redirectNotice, deps);
 }
 
 // ─── Enhanced pull page with verticals, bot detection, modes ─------
@@ -1517,6 +1634,7 @@ async function pullPageEnhancedInner(
 	url: string,
 	opts?: FetchOpts,
 	_redirectCount = 0,
+	deps: PipelineDeps = runtimePipelineDeps,
 ): Promise<PullResult> {
 	// Pre-flight secret scan — surface a clear security error before any
 	// fetch path runs (vertical extractors call smartFetch directly).
@@ -1528,7 +1646,7 @@ async function pullPageEnhancedInner(
 	const vertical = await runVerticalExtractor(
 		url,
 		async (u) => {
-			const r = await smartFetch(u, {
+			const r = await deps.smartFetch(u, {
 				...opts,
 				headers: { Accept: "application/json", ...opts?.headers },
 			});
@@ -1540,12 +1658,12 @@ async function pullPageEnhancedInner(
 			}
 		},
 		async (u) => {
-			const r = await smartFetch(u, opts);
+			const r = await deps.smartFetch(u, opts);
 			if (!r || r.status >= 400) return null;
 			return r.text;
 		},
 		async (u) => {
-			const r = await smartFetch(u, opts);
+			const r = await deps.smartFetch(u, opts);
 			if (!r || r.status >= 400) return null;
 			return r.text;
 		},
@@ -1588,7 +1706,7 @@ async function pullPageEnhancedInner(
 	}
 
 	if (mode === "fast" || mode === "auto" || mode === "fingerprint") {
-		const result = await pullPage(url, opts, _redirectCount);
+		const result = await pullPage(url, opts, _redirectCount, undefined, deps);
 
 		// Paywall bypass — also triggers on 403/401 from known paywall
 		// sites, even when the server returned no body for detectPaywall
@@ -1622,6 +1740,7 @@ async function pullPageEnhancedInner(
 						_redirectCount,
 						bypassed,
 						`> Hard paywall detected (HTTP ${status}) — bypassed via ${bypassed?.strategy ?? "?"}`,
+						deps,
 					);
 					if (hardReprocessed) return hardReprocessed;
 				}
@@ -1658,6 +1777,7 @@ async function pullPageEnhancedInner(
 						_redirectCount,
 						bypassed,
 						`> Bypassed via ${bypassed?.strategy ?? "?"} (${Math.round((1 - (bypassed?.paywall?.confidence ?? 0)) * 100)}% clean)`,
+						deps,
 					);
 					if (markerReprocessed) return markerReprocessed;
 					if (process.env.PI_WEBAIO_DEBUG) {
@@ -1683,6 +1803,8 @@ async function pullPageEnhancedInner(
 							url,
 							{ ...opts, browser: fb },
 							_redirectCount,
+							undefined,
+							deps,
 						);
 						if (fbResult.ok && fbResult.content) {
 							const fbBotCheck = detectBotBlock(fbResult.content);
@@ -1691,7 +1813,7 @@ async function pullPageEnhancedInner(
 							}
 						}
 					}
-					const pwHtml = await fetchWithPlaywright(
+					const pwHtml = await deps.fetchWithPlaywright(
 						url,
 						opts?.browserPool,
 						opts?.wreqSession,
@@ -1700,7 +1822,7 @@ async function pullPageEnhancedInner(
 						opts?.timeoutMs,
 					);
 					if (pwHtml) {
-						const pwResult = await pullPage(url, opts, _redirectCount, pwHtml);
+						const pwResult = await pullPage(url, opts, _redirectCount, pwHtml, deps);
 						if (pwResult.ok && pwResult.content) {
 							const pwBotCheck = detectBotBlock(pwResult.content);
 							if (!pwBotCheck.blocked) {
@@ -1737,7 +1859,7 @@ async function pullPageEnhancedInner(
 	}
 
 	if (mode === "browser") {
-		const pwHtml = await fetchWithPlaywright(
+		const pwHtml = await deps.fetchWithPlaywright(
 			url,
 			opts?.browserPool,
 			undefined,
@@ -1748,7 +1870,7 @@ async function pullPageEnhancedInner(
 		if (pwHtml) {
 			return runAfterExtractHooks(
 				url,
-				await pullPage(url, opts, _redirectCount, pwHtml),
+				await pullPage(url, opts, _redirectCount, pwHtml, deps),
 			);
 		}
 		const pwInfo: FetchErrorInfo = {
@@ -1765,7 +1887,10 @@ async function pullPageEnhancedInner(
 		};
 	}
 
-	return runAfterExtractHooks(url, await pullPage(url, opts, _redirectCount));
+	return runAfterExtractHooks(
+		url,
+		await pullPage(url, opts, _redirectCount, undefined, deps),
+	);
 }
 
 /**
@@ -1782,8 +1907,9 @@ export async function pullPageEnhanced(
 	url: string,
 	opts?: FetchOpts,
 	_redirectCount = 0,
+	deps: PipelineDeps = runtimePipelineDeps,
 ): Promise<PullResult> {
-	const result = await pullPageEnhancedInner(url, opts, _redirectCount);
+	const result = await pullPageEnhancedInner(url, opts, _redirectCount, deps);
 	if (!result.ok && result.fetchError) {
 		const stale = serveStaleIfAvailable(url, result.fetchError);
 		if (stale) return runAfterExtractHooks(url, stale);
