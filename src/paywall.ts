@@ -23,6 +23,7 @@ import {
 import { PAYWALL_SITES, PAYWALL_GROUPS } from "./paywall-sites.ts";
 import type { BypassStrategyType, PaywallStrategy } from "./paywall-sites.ts";
 import { stripWww } from "./domain.ts";
+import { debug } from "./debug.ts";
 
 // ─── Types ─────────────────────────────────────────────────────────
 // BypassStrategyType and PaywallStrategy now live in paywall-sites.ts
@@ -580,7 +581,7 @@ export async function tryArchiveOrgFetch(
 			strategy: "archive",
 			paywall,
 		};
-	} catch (err) {
+	} catch {
 		return null;
 	}
 }
@@ -724,9 +725,7 @@ async function fetchWithBypass(
 							// browser may not have launched — ignore
 						}
 						// surface only unexpected errors
-						if (process.env.PI_WEBAIO_DEBUG) {
-							console.warn(`[bypass] launch failed: ${(err as Error).message}`);
-						}
+						debug("paywall", `launch failed: ${(err as Error).message}`);
 					}
 				}
 			}
@@ -765,8 +764,8 @@ async function runBypassPage(
 		timeout: 20000,
 	});
 	const respStatus = resp?.status?.() ?? 0;
-	if (process.env.PI_WEBAIO_DEBUG && respStatus >= 400) {
-		console.warn(`[bypass] HTTP ${respStatus} for ${url}`);
+	if (respStatus >= 400) {
+		debug("paywall", `HTTP ${respStatus} for ${url}`);
 	}
 
 	// Wait for article-like content to appear

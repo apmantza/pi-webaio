@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { PullResult } from "./types.ts";
+import { debug } from "./debug.ts";
 
 // ─── Types ───────────────────────────────────────────────────────────
 
@@ -121,8 +122,9 @@ export async function initUserHooks(dirPath?: string): Promise<void> {
 			_hooks = [];
 			return;
 		}
-		console.error(
-			`[pi-webaio] Cannot read hooks directory ${dir}: ${(err as Error).message}`,
+		debug(
+			"hooks",
+			`Cannot read hooks directory ${dir}: ${(err as Error).message}`,
 		);
 		_hooks = [];
 		return;
@@ -139,8 +141,9 @@ export async function initUserHooks(dirPath?: string): Promise<void> {
 		try {
 			rawMod = await import(pathToFileURL(filePath).href);
 		} catch (err) {
-			console.error(
-				`[pi-webaio] Failed to import hook ${filePath}: ${(err as Error).message}`,
+			debug(
+				"hooks",
+				`Failed to import hook ${filePath}: ${(err as Error).message}`,
 			);
 			continue;
 		}
@@ -152,7 +155,7 @@ export async function initUserHooks(dirPath?: string): Promise<void> {
 
 		const result = validate(candidate);
 		if (typeof result === "string") {
-			console.error(`[pi-webaio] Skipping hook ${filePath}: ${result}`);
+			debug("hooks", `Skipping hook ${filePath}: ${result}`);
 			continue;
 		}
 
@@ -179,7 +182,7 @@ export function getUserHooks(): RegisteredHook[] {
 /**
  * Run all matching afterFetch hooks in load order.
  * Each hook receives the output of the previous one.
- * Throwing hooks are skipped with a console.error.
+ * Throwing hooks are skipped with a debug trace.
  */
 export async function runAfterFetchHooks(
 	url: string,
@@ -194,8 +197,9 @@ export async function runAfterFetchHooks(
 			const out = await hook.afterFetch(url, { ...ctx, html });
 			if (out != null) html = out;
 		} catch (err) {
-			console.error(
-				`[pi-webaio] afterFetch hook ${hook.filePath} threw for ${url}: ${(err as Error).message}`,
+			debug(
+				"hooks",
+				`afterFetch hook ${hook.filePath} threw for ${url}: ${(err as Error).message}`,
 			);
 		}
 	}
@@ -207,7 +211,7 @@ export async function runAfterFetchHooks(
 /**
  * Run all matching afterExtract hooks in load order.
  * Each hook receives the output of the previous one.
- * Throwing hooks are skipped with a console.error.
+ * Throwing hooks are skipped with a debug trace.
  */
 export async function runAfterExtractHooks(
 	url: string,
@@ -222,8 +226,9 @@ export async function runAfterExtractHooks(
 			const out = await hook.afterExtract(url, current);
 			if (out != null) current = out;
 		} catch (err) {
-			console.error(
-				`[pi-webaio] afterExtract hook ${hook.filePath} threw for ${url}: ${(err as Error).message}`,
+			debug(
+				"hooks",
+				`afterExtract hook ${hook.filePath} threw for ${url}: ${(err as Error).message}`,
 			);
 		}
 	}

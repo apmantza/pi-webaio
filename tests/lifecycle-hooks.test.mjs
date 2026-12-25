@@ -30,6 +30,26 @@ async function writeMjs(dir, filename, content) {
 	return p;
 }
 
+/**
+ * Run `fn` with PI_WEBAIO_DEBUG=1 and capture the debug() lines (stderr).
+ * Runtime diagnostics are debug-gated since the 2026-12-14 leak.
+ */
+async function withDebug(fn) {
+	const prevDebug = process.env.PI_WEBAIO_DEBUG;
+	const origError = console.error;
+	const lines = [];
+	process.env.PI_WEBAIO_DEBUG = "1";
+	console.error = (...args) => lines.push(args.join(" "));
+	try {
+		const value = await fn();
+		return { value, lines };
+	} finally {
+		console.error = origError;
+		if (prevDebug === undefined) delete process.env.PI_WEBAIO_DEBUG;
+		else process.env.PI_WEBAIO_DEBUG = prevDebug;
+	}
+}
+
 /** Reset hook registry to a clean state after each test */
 async function resetHooks() {
 	await initUserHooks("/nonexistent/path/$$reset$$");
@@ -207,25 +227,14 @@ export default {
 
 	await initUserHooks(dir);
 
-	const errors = [];
-	const origError = console.error;
-	console.error = (...args) => errors.push(args.join(" "));
-
-	let threw = false;
-	let result;
-	try {
-		result = await runAfterFetchHooks("https://example.com/", {
+	const { value: result, lines: errors } = await withDebug(() =>
+		runAfterFetchHooks("https://example.com/", {
 			status: 200,
 			headers: {},
 			html: "<html>original</html>",
-		});
-	} catch {
-		threw = true;
-	}
+		}),
+	);
 
-	console.error = origError;
-
-	assert.strictEqual(threw, false, "runAfterFetchHooks must not throw");
 	assert.strictEqual(result, "<html>original</html>", "original html must be returned when hook throws");
 	assert.ok(
 		errors.some((e) => e.includes("intentional afterFetch error")),
@@ -249,22 +258,11 @@ export default {
 
 	await initUserHooks(dir);
 
-	const errors = [];
-	const origError = console.error;
-	console.error = (...args) => errors.push(args.join(" "));
-
 	const input = { ok: true, url: "https://example.com/", title: "T", content: "C" };
-	let threw = false;
-	let result;
-	try {
-		result = await runAfterExtractHooks("https://example.com/", input);
-	} catch {
-		threw = true;
-	}
+	const { value: result, lines: errors } = await withDebug(() =>
+		runAfterExtractHooks("https://example.com/", input),
+	);
 
-	console.error = origError;
-
-	assert.strictEqual(threw, false, "runAfterExtractHooks must not throw");
 	assert.deepStrictEqual(result, input, "original result must be returned when hook throws");
 	assert.ok(
 		errors.some((e) => e.includes("intentional afterExtract error")),
@@ -329,19 +327,53 @@ export default {
 };
 `);
 
-	const errors = [];
-	const origError = console.error;
-	console.error = (...args) => errors.push(args.join(" "));
-
-	await initUserHooks(dir);
-
-	console.error = origError;
+	const { lines: errors } = await withDebug(() => initUserHooks(dir));
 
 	assert.strictEqual(getUserHooks().length, 0, "invalid hook must not be registered");
 	assert.ok(
 		errors.some((e) => e.includes("bad-hook.mjs")),
 		"Expected an error mentioning bad-hook.mjs",
 	);
+});
+
+test("hook failures print nothing when PI_WEBAIO_DEBUG is unset", async (t) => {
+	const dir = await makeTempDir();
+	t.after(async () => {
+		await rm(dir, { recursive: true, force: true });
+		await resetHooks();
+	});
+
+	await writeMjs(dir, "silent-thrower.mjs", `
+export default {
+  pattern: "https://**",
+  afterFetch() { throw new Error("boom"); },
+};
+`);
+	await writeMjs(dir, "silent-bad.mjs", `
+export default { notAValidHook: true };
+`);
+
+	const prevDebug = process.env.PI_WEBAIO_DEBUG;
+	delete process.env.PI_WEBAIO_DEBUG;
+	const lines = [];
+	const origError = console.error;
+	const origWarn = console.warn;
+	console.error = (...args) => lines.push(args.join(" "));
+	console.warn = (...args) => lines.push(args.join(" "));
+	try {
+		await initUserHooks(dir);
+		const result = await runAfterFetchHooks("https://example.com/", {
+			status: 200,
+			headers: {},
+			html: "<p>x</p>",
+		});
+		assert.strictEqual(result, "<p>x</p>");
+	} finally {
+		console.error = origError;
+		console.warn = origWarn;
+		if (prevDebug !== undefined) process.env.PI_WEBAIO_DEBUG = prevDebug;
+	}
+	assert.deepStrictEqual(lines, [], "no terminal output without PI_WEBAIO_DEBUG");
 });
 
 test("no hooks loaded means runners are near-zero-cost no-ops", async () => {

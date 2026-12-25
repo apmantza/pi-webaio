@@ -2,7 +2,7 @@
 // Loads .mjs modules from ~/.pi/agent/webaio/verticals/ at startup.
 // Each module must default-export (or named-export `extractor`) an object
 // conforming to UserExtractorModule. Invalid modules are skipped with a
-// warning; a missing directory is silently ignored.
+// debug trace (PI_WEBAIO_DEBUG=1); a missing directory is silently ignored.
 //
 // SECURITY: Files in the config directory are executed as arbitrary ESM
 // with the full privileges of the pi-webaio agent process. Only place
@@ -12,6 +12,7 @@ import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { debug } from "../debug.ts";
 import type {
 	VerticalFetchHtml,
 	VerticalFetchJson,
@@ -97,7 +98,7 @@ function resolveUserVerticalsDir(override?: string): string {
 /**
  * Load all .mjs user extractor modules from the given directory.
  * Returns an array of validated extractors ready for registration.
- * Never throws — all errors are logged as warnings.
+ * Never throws — all errors are debug-traced (PI_WEBAIO_DEBUG=1).
  */
 export async function loadUserExtractors(
 	dirPath?: string,
@@ -111,8 +112,9 @@ export async function loadUserExtractors(
 		// Missing directory is the common case — skip silently
 		if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
 		// Any other FS error (permission, etc.) — warn and continue
-		console.warn(
-			`[user-verticals] Cannot read directory ${dir}: ${(err as Error).message}`,
+		debug(
+			"user-verticals",
+			`Cannot read directory ${dir}: ${(err as Error).message}`,
 		);
 		return [];
 	}
@@ -128,8 +130,9 @@ export async function loadUserExtractors(
 		try {
 			rawMod = await import(pathToFileURL(filePath).href);
 		} catch (err) {
-			console.warn(
-				`[user-verticals] Failed to import ${filePath}: ${(err as Error).message}`,
+			debug(
+				"user-verticals",
+				`Failed to import ${filePath}: ${(err as Error).message}`,
 			);
 			continue;
 		}
@@ -141,7 +144,7 @@ export async function loadUserExtractors(
 
 		const result = validate(candidate);
 		if (typeof result === "string") {
-			console.warn(`[user-verticals] Skipping ${filePath}: ${result}`);
+			debug("user-verticals", `Skipping ${filePath}: ${result}`);
 			continue;
 		}
 

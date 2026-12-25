@@ -1718,11 +1718,10 @@ async function pullPageEnhancedInner(
 			if (status === 403 || status === 401) {
 				const knownStrategy = isKnownPaywallSite(url) ? findStrategy(url) : null;
 				if (knownStrategy) {
-					if (process.env.PI_WEBAIO_DEBUG) {
-						console.warn(
-							`[paywall] ${safeHostname(url)}: hard ${status} from known paywall site, triggering bypass strategy chain: ${knownStrategy.steps.join(" → ")}`,
-						);
-					}
+					debug(
+						"paywall",
+						`${safeHostname(url)}: hard ${status} from known paywall site, triggering bypass strategy chain: ${knownStrategy.steps.join(" → ")}`,
+					);
 					const bypassed = await bypassUrl(url, {
 						browser: opts.browser,
 						os: opts.os,
@@ -1730,9 +1729,7 @@ async function pullPageEnhancedInner(
 						wreqSession: opts.wreqSession,
 						browserPool: opts.browserPool,
 						strategies: opts.bypassStrategies,
-						onProgress: (msg) => {
-							if (process.env.PI_WEBAIO_DEBUG) console.warn(msg);
-						},
+						onProgress: (msg) => debug("paywall", msg),
 					});
 					const hardReprocessed = await reprocessViaBypass(
 						url,
@@ -1755,11 +1752,10 @@ async function pullPageEnhancedInner(
 			if (opts?.bypass) {
 				const paywallCheck = detectPaywall(result.content);
 				if (paywallCheck.paywalled) {
-					if (process.env.PI_WEBAIO_DEBUG) {
-						console.warn(
-							`[paywall] ${safeHostname(url)}: ${paywallCheck.matchedMarkers.length} markers (${Math.round(paywallCheck.confidence * 100)}% confidence, vendor=${paywallCheck.vendor ?? "?"})`,
-						);
-					}
+					debug(
+						"paywall",
+						`${safeHostname(url)}: ${paywallCheck.matchedMarkers.length} markers (${Math.round(paywallCheck.confidence * 100)}% confidence, vendor=${paywallCheck.vendor ?? "?"})`,
+					);
 					const bypassed = await bypassUrl(url, {
 						browser: opts.browser,
 						os: opts.os,
@@ -1767,9 +1763,7 @@ async function pullPageEnhancedInner(
 						wreqSession: opts.wreqSession,
 						browserPool: opts.browserPool,
 						strategies: opts.bypassStrategies,
-						onProgress: (msg) => {
-							if (process.env.PI_WEBAIO_DEBUG) console.warn(msg);
-						},
+						onProgress: (msg) => debug("paywall", msg),
 					});
 					const markerReprocessed = await reprocessViaBypass(
 						url,
@@ -1780,11 +1774,10 @@ async function pullPageEnhancedInner(
 						deps,
 					);
 					if (markerReprocessed) return markerReprocessed;
-					if (process.env.PI_WEBAIO_DEBUG) {
-						console.warn(
-							`[paywall] ${safeHostname(url)}: bypass via ${bypassed?.strategy ?? "?"} ${bypassed?.paywall?.paywalled ? "still paywalled" : "did not return text"} — strategies exhausted`,
-						);
-					}
+					debug(
+						"paywall",
+						`${safeHostname(url)}: bypass via ${bypassed?.strategy ?? "?"} ${bypassed?.paywall?.paywalled ? "still paywalled" : "did not return text"} — strategies exhausted`,
+					);
 					// Bypass failed — fall through and return the
 					// paywalled result with a clear notice
 					return finalizePullResult({

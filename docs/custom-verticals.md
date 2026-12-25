@@ -94,9 +94,10 @@ User extractors are checked **before** built-ins. If your extractor matches a UR
 that a built-in also matches (e.g. `pypi.org`), your extractor wins.
 
 If your extractor returns `null`, the built-in pipeline continues normally.
-If your extractor **throws**, pi-webaio catches the error, emits a `[user-verticals]`
-warning to stderr, and falls through to the built-in pipeline — startup is never
-interrupted.
+If your extractor **throws**, pi-webaio catches the error, records a debug trace
+(`[pi-webaio:user-verticals]`, shown only when `PI_WEBAIO_DEBUG=1`), and falls back
+to the built-in pipeline — startup is never interrupted and nothing is printed by
+default.
 
 ---
 
@@ -166,11 +167,12 @@ export default {
 
 ## Validation
 
-At load time pi-webaio validates each module and **skips** any that fail, printing a
-single warning to stderr like:
+At load time pi-webaio validates each module and **skips** any that fail. Invalid
+modules are silent by default; with `PI_WEBAIO_DEBUG=1` a single trace line is
+written to stderr like:
 
 ```
-[user-verticals] Skipping /home/you/.pi/agent/webaio/verticals/broken.mjs: missing or empty string field "name"
+[pi-webaio:user-verticals] Skipping /home/you/.pi/agent/webaio/verticals/broken.mjs: missing or empty string field "name"
 ```
 
 Validation checks:

@@ -593,8 +593,9 @@ export async function fetchWithPlaywright(
 		}
 	} catch {
 		if (!_pwWarned) {
-			console.warn(
-				"[pi-webaio] Playwright not found — JS-rendered page fallback is unavailable. " +
+			debug(
+				"fetch",
+				"Playwright not found — JS-rendered page fallback is unavailable. " +
 					"Install it with: npm install playwright (optional dependency for " +
 					"rendering JavaScript-heavy pages that wreq-js cannot handle)",
 			);
@@ -929,8 +930,9 @@ async function fetchWithRetry(
 		}
 	}
 
-	console.error(
-		`[FETCH] All ${maxRetries + 1} attempts failed for ${url}: ${lastError?.message}`,
+	debug(
+		"fetch",
+		`All ${maxRetries + 1} attempts failed for ${url}: ${lastError?.message}`,
 	);
 	return null;
 }
@@ -1077,8 +1079,9 @@ export async function smartFetch(
 
 	const secretScan = scanForSecrets(url);
 	if (secretScan.found) {
-		console.error(
-			`[SECURITY] Blocked request to ${url}: potential secrets detected (${secretScan.matches.join(", ")})`,
+		debug(
+			"fetch",
+			`Blocked request to ${url}: potential secrets detected (${secretScan.matches.join(", ")})`,
 		);
 		return null;
 	}
@@ -1271,7 +1274,7 @@ export async function smartFetch(
 		text,
 	);
 	if (loginRedirect) {
-		console.error(`[BLOCKED] Login redirect detected: ${loginRedirect}`);
+		debug("fetch", `Login redirect detected: ${loginRedirect}`);
 		invalidateCachedCookies(cookieKey);
 		return null;
 	}
@@ -1397,9 +1400,6 @@ export async function smartFetch(
 		// (control flow unchanged) — the caller still produces the bot-block error.
 		const ladderSummary = summarizeBotBlockLadder(ladderAttempts);
 		debug("fetch", `bot-block ladder exhausted for ${domain}: ${ladderSummary}`);
-		console.error(
-			`[pi-webaio] bot-block ladder exhausted for ${domain}: ${ladderSummary}`,
-		);
 		return null;
 	}
 
@@ -1429,8 +1429,9 @@ export async function fetchBuffer(
 
 	const secretScan = scanForSecrets(url);
 	if (secretScan.found) {
-		console.error(
-			`[SECURITY] Blocked request to ${url}: potential secrets detected (${secretScan.matches.join(", ")})`,
+		debug(
+			"fetch",
+			`Blocked request to ${url}: potential secrets detected (${secretScan.matches.join(", ")})`,
 		);
 		return null;
 	}
@@ -1445,8 +1446,9 @@ export async function fetchBuffer(
 		if (!isNaN(parsed) && parsed > 0) declaredLen = parsed;
 	}
 	if (declaredLen !== null && declaredLen > MAX_RESPONSE_BYTES) {
-		console.error(
-			`[FETCH] Response for ${url} exceeds ${MAX_RESPONSE_BYTES} byte limit ` +
+		debug(
+			"fetch",
+			`Response for ${url} exceeds ${MAX_RESPONSE_BYTES} byte limit ` +
 				`(Content-Length: ${(declaredLen / 1024 / 1024).toFixed(1)}MB)`,
 		);
 		return null;

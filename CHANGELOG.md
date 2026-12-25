@@ -47,6 +47,18 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Fixed
 
+- **Runtime diagnostics no longer leak to the terminal by default.** Unconditional
+  `console.error`/`console.warn` writes in `fetch.ts` (`[FETCH] All N attempts failed …`,
+  secret/SSRF blocks, oversize responses), `content.ts`/`paywall.ts` bypass traces,
+  `hooks.ts`, `verticals/registry.ts`, `verticals/user-loader.ts`, and the startup
+  `index.ts` catch now route through `debug()` and print only when
+  `PI_WEBAIO_DEBUG=1` (namespaced `[pi-webaio:<scope>]` on stderr, never stdout).
+  `PI_WEBAIO_DEBUG` now follows the single literal-`1` rule everywhere, and the
+  Playwright-install hint is debug-only. A source-shape guard (`tests/debug.test.mjs`)
+  fails if any runtime file other than `src/debug.ts` calls `console.*` directly.
+  Recurrence: failed fetches interleaved `[FETCH] All 3 attempts failed for …` with
+  tool/MCP output in transcripts (2026-12-14).
+
 ## [1.2.0] - 2026-12-14
 
 ### Added
