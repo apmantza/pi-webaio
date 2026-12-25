@@ -194,6 +194,36 @@ export default {
 	assert.ok(exact.includes("<!--dot-->"), "literal pattern must match itself");
 });
 
+test("glob matching — ? is a literal, not a regex quantifier", async (t) => {
+	// Old globToRegex escaped everything except ?/*, so a URL pattern with a
+	// query string built a regex quantifier (or threw) instead of matching ?.
+	const dir = await makeTempDir();
+	t.after(async () => {
+		await rm(dir, { recursive: true, force: true });
+		await resetHooks();
+	});
+
+	await writeMjs(dir, "query.mjs", `
+export default {
+  pattern: "https://example.com/search?q=*",
+  afterFetch(url, ctx) { return ctx.html + "<!--query-->"; },
+};
+`);
+	await initUserHooks(dir);
+	const matched = await runAfterFetchHooks("https://example.com/search?q=abc", {
+		status: 200,
+		headers: {},
+		html: "<html></html>",
+	});
+	assert.ok(matched.includes("<!--query-->"), "? must match a literal question mark");
+	const other = await runAfterFetchHooks("https://example.com/searchxq=abc", {
+		status: 200,
+		headers: {},
+		html: "<html></html>",
+	});
+	assert.ok(!other.includes("<!--query-->"), "? must not act as an optional-character quantifier");
+});
+
 test("hook glob matcher builds no RegExp from the pattern (opengrep detect-non-literal-regexp)", async () => {
 	// Recurrence prevented: opengrep flagged src/hooks.ts:63 `new RegExp(^${src}$)`
 	// where `src` is derived from the user hook `pattern` (ReDoS / dynamic RegExp).
