@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { PullResult } from "./types.ts";
 import { debug } from "./debug.ts";
+import { matchGlob as matchWildcardGlob } from "./glob.ts";
 
 // ─── Types ───────────────────────────────────────────────────────────
 
@@ -40,35 +41,13 @@ interface RegisteredHook {
 
 // ─── Minimal glob matcher (supports * and ** over URL strings) ───────
 
-function globToRegex(pattern: string): RegExp {
-	let src = "";
-	let i = 0;
-	// Bound the pattern size so a pathological glob cannot build a
-	// pathological regex (opengrep ReDoS hardening); globs are config-file
-	// inputs but the guard is cheap.
-	const maxLen = 4096;
-	while (i < pattern.length && i < maxLen) {
-		if (pattern[i] === "*" && pattern[i + 1] === "*") {
-			src += ".*";
-			i += 2;
-			if (pattern[i] === "/") i++;
-		} else if (pattern[i] === "*") {
-			src += "[^/]*";
-			i++;
-		} else {
-			src += pattern[i]!.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-			i++;
-		}
-	}
-	return new RegExp(`^${src}$`);
-}
+const HOOK_PATTERN_MAX_LENGTH = 4096;
 
 function matchGlob(pattern: string, url: string): boolean {
-	try {
-		return globToRegex(pattern).test(url);
-	} catch {
-		return false;
-	}
+	return matchWildcardGlob(pattern.slice(0, HOOK_PATTERN_MAX_LENGTH), url, {
+		singleStarExcludesSlash: true,
+		consumeSlashAfterGlobstar: true,
+	});
 }
 
 // ─── State ───────────────────────────────────────────────────────────

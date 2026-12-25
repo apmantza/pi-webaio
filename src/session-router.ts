@@ -11,6 +11,8 @@
 
 // ─── Types ───────────────────────────────────────────────────────────
 
+import { matchGlob } from "./glob.ts";
+
 /** Fetcher mode matching the values used in the main fetch pipeline. */
 type RouteScrapeMode = "fast" | "fingerprint" | "browser" | "auto";
 
@@ -82,6 +84,9 @@ export class SessionRouter {
 				// are config inputs but the guard is cheap and mirrors the glob
 				// path's 4096 cap in matchGlob below.
 				if (regexBody.length > 4096) return false;
+				// Explicit `/regex/` routes are a documented local-config feature;
+				// the body is capped and run against one URL pathname, not remote input.
+				// nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
 				const re = new RegExp(regexBody);
 				return re.test(urlPath);
 			} catch {
@@ -91,7 +96,12 @@ export class SessionRouter {
 
 		// Glob-like pattern with wildcards
 		if (pattern.includes("*")) {
-			return this.matchGlob(urlPath, pattern);
+			// Bound the pattern so a pathological route cannot build a
+			// pathological regex (opengrep ReDoS hardening); route patterns are
+			// config inputs but the guard is cheap.
+			if (pattern.length > 4096) return false;
+			// Route globs historically treat any `*` run as `.*` (crosses `/`).
+			return matchGlob(pattern, urlPath);
 		}
 
 		// Simple substring match
@@ -103,25 +113,6 @@ export class SessionRouter {
 			return new URL(url).pathname;
 		} catch {
 			return url;
-		}
-	}
-
-	private matchGlob(path: string, pattern: string): boolean {
-		// Bound the pattern so a pathological route cannot build a
-		// pathological regex (opengrep ReDoS hardening); route patterns are
-		// config inputs but the guard is cheap.
-		if (pattern.length > 4096) return false;
-		const regexStr =
-			"^" +
-			pattern
-				.split(/\*+/)
-				.map((part) => escapeRegex(part))
-				.join(".*") +
-			"$";
-		try {
-			return new RegExp(regexStr).test(path);
-		} catch {
-			return false;
 		}
 	}
 }
@@ -183,10 +174,4 @@ function parseRouteEntry(entry: unknown): Route | null {
 	}
 
 	return null;
-}
-
-// ─── Helper ──────────────────────────────────────────────────────────
-
-function escapeRegex(str: string): string {
-	return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { blankCommentsAndStrings } from "./helpers.mjs";
 import {
 	initUserHooks,
 	getUserHooks,
@@ -127,6 +128,82 @@ export default {
 	});
 	assert.ok(!result.includes("<!--matched-->"), "hook must not run for non-matching URL");
 	assert.strictEqual(result, "<html></html>");
+});
+
+test("glob matching — * stays within one path segment, ** crosses slashes", async (t) => {
+	const dir = await makeTempDir();
+	t.after(async () => {
+		await rm(dir, { recursive: true, force: true });
+		await resetHooks();
+	});
+
+	await writeMjs(dir, "single.mjs", `
+export default {
+  pattern: "https://example.com/*",
+  afterFetch(url, ctx) { return ctx.html + "<!--single-->"; },
+};
+`);
+	await initUserHooks(dir);
+	const single = await runAfterFetchHooks("https://example.com/a/b", {
+		status: 200,
+		headers: {},
+		html: "<html></html>",
+	});
+	assert.ok(!single.includes("<!--single-->"), "single * must not cross /");
+
+	await writeMjs(dir, "double.mjs", `
+export default {
+  pattern: "https://example.com/**",
+  afterFetch(url, ctx) { return ctx.html + "<!--double-->"; },
+};
+`);
+	await initUserHooks(dir);
+	const double = await runAfterFetchHooks("https://example.com/a/b", {
+		status: 200,
+		headers: {},
+		html: "<html></html>",
+	});
+	assert.ok(double.includes("<!--double-->"), "** must cross /");
+});
+
+test("glob matching — regex metacharacters are literals", async (t) => {
+	const dir = await makeTempDir();
+	t.after(async () => {
+		await rm(dir, { recursive: true, force: true });
+		await resetHooks();
+	});
+
+	await writeMjs(dir, "dot.mjs", `
+export default {
+  pattern: "https://example.com/a.b",
+  afterFetch(url, ctx) { return ctx.html + "<!--dot-->"; },
+};
+`);
+	await initUserHooks(dir);
+	const other = await runAfterFetchHooks("https://example.com/axb", {
+		status: 200,
+		headers: {},
+		html: "<html></html>",
+	});
+	assert.ok(!other.includes("<!--dot-->"), ". must match a literal dot only");
+	const exact = await runAfterFetchHooks("https://example.com/a.b", {
+		status: 200,
+		headers: {},
+		html: "<html></html>",
+	});
+	assert.ok(exact.includes("<!--dot-->"), "literal pattern must match itself");
+});
+
+test("hook glob matcher builds no RegExp from the pattern (opengrep detect-non-literal-regexp)", async () => {
+	// Recurrence prevented: opengrep flagged src/hooks.ts:63 `new RegExp(^${src}$)`
+	// where `src` is derived from the user hook `pattern` (ReDoS / dynamic RegExp).
+	// The glob matcher must stay a pure string matcher; comments/strings blanked
+	// so prose cannot satisfy the guard.
+	const code = await blankCommentsAndStrings(new URL("../src/hooks.ts", import.meta.url));
+	assert.ok(
+		!/\bRegExp\s*\(/.test(code),
+		"src/hooks.ts must not construct a RegExp from the hook glob pattern",
+	);
 });
 
 test("afterFetch hook transforms html", async (t) => {

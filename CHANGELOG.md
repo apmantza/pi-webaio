@@ -59,6 +59,15 @@ All notable changes to pi-webaio will be documented in this file.
   Recurrence: failed fetches interleaved `[FETCH] All 3 attempts failed for …` with
   tool/MCP output in transcripts (2026-12-14).
 
+- **Glob pattern matching no longer constructs a `RegExp` from the pattern.**
+  Lifecycle hook globs (`src/hooks.ts`) and session-router globs
+  (`src/session-router.ts`) share a pure token-level DP matcher (`src/glob.ts`),
+  removing dynamic `new RegExp(pattern)` construction flagged by opengrep's
+  `detect-non-literal-regexp` (ReDoS/backtracking risk) while preserving legacy
+  semantics (`*` per-segment and `**` cross-slash for hooks; cross-slash `*` runs
+  for router globs). Explicit `/regex/` route patterns remain the documented
+  opt-in RegExp path.
+
 ## [1.2.0] - 2026-12-14
 
 ### Added
