@@ -304,6 +304,21 @@ test("SessionRouter glob matching", () => {
 	assert.strictEqual(match, null);
 });
 
+test("SessionRouter glob wildcards cross slashes and regex chars are literal", () => {
+	const router = new SessionRouter([
+		{ pattern: "*/files/a.b/*", mode: "browser" },
+	]);
+	assert.ok(
+		router.match("https://example.com/x/y/files/a.b/deep/page"),
+		"router globs keep the legacy cross-slash * behavior",
+	);
+	assert.strictEqual(
+		router.match("https://example.com/x/files/axb/page"),
+		null,
+		". in a route glob must match a literal dot only",
+	);
+});
+
 test("SessionRouter regex matching", () => {
 	const router = new SessionRouter([
 		{ pattern: "/^\\/api\\/v\\d+/", mode: "fast" },

@@ -58,8 +58,8 @@ let _userExtractors: RegisteredUserExtractor[] = [];
  *
  * A loader failure (bad path, syntax error in a custom vertical) is a
  * user-actionable config error, NOT a best-effort background task: it is
- * surfaced via console.warn and the registry is left empty rather than
- * silently dropping the user's extractors (observability audit P6).
+ * recorded via debug() (`PI_WEBAIO_DEBUG=1`) and the registry is left empty
+ * rather than silently dropping the user's extractors (observability audit P6).
  *
  * @param dirPath Optional override for the config directory path (for tests).
  * @param loader  Optional injectable loader (for tests). Defaults to
@@ -74,8 +74,9 @@ export async function initUserExtractors(
 	try {
 		_userExtractors = await loader(dirPath);
 	} catch (err) {
-		console.warn(
-			`[user-verticals] Failed to load user extractors: ${(err as Error).message ?? String(err)}`,
+		debug(
+			"user-verticals",
+			`Failed to load user extractors: ${(err as Error).message ?? String(err)}`,
 		);
 		_userExtractors = [];
 	}
@@ -156,8 +157,9 @@ export async function runVerticalExtractor(
 		try {
 			matches = u.matchUrl(url);
 		} catch (err) {
-			console.warn(
-				`[user-verticals] ${u.name} (${u.filePath}) match() threw: ${(err as Error).message}`,
+			debug(
+				"user-verticals",
+				`${u.name} (${u.filePath}) match() threw: ${(err as Error).message}`,
 			);
 			continue;
 		}
@@ -167,8 +169,9 @@ export async function runVerticalExtractor(
 			const result = await u.extract(url, fetchJson, fetchText, fetchHtml);
 			if (result !== null) return result;
 		} catch (err) {
-			console.warn(
-				`[user-verticals] ${u.name} (${u.filePath}) extract() threw for ${url}: ${(err as Error).message} — falling through to built-in pipeline`,
+			debug(
+				"user-verticals",
+				`${u.name} (${u.filePath}) extract() threw for ${url}: ${(err as Error).message} — falling through to built-in pipeline`,
 			);
 			// Fall through: do not return, continue to built-ins below
 		}

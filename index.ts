@@ -1,5 +1,6 @@
 import { recordStartupTiming } from "./src/startup-timing.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { debug } from "./src/debug.ts";
 import { registerLazyTools } from "./src/tools/lazy.ts";
 import { installCrashGuard } from "./src/crash-guard.ts";
 
@@ -21,8 +22,9 @@ export default function (pi: ExtensionAPI) {
 		userExtractorsReady ??= import("./src/verticals/registry.ts")
 			.then(({ initUserExtractors }) => initUserExtractors())
 			.catch((err: unknown) => {
-				process.stderr.write(
-					`[user-verticals] Failed to initialize user extractors: ${err instanceof Error ? err.message : String(err)}\n`,
+				debug(
+					"user-verticals",
+					`Failed to initialize user extractors: ${err instanceof Error ? err.message : String(err)}`,
 				);
 			});
 		return userExtractorsReady;

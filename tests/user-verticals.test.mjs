@@ -39,6 +39,26 @@ async function writeMjs(dir, filename, content) {
 /** Stub fetch helpers that always return null */
 const noFetch = async () => null;
 
+/**
+ * Run `fn` with PI_WEBAIO_DEBUG=1 and capture the debug() lines (stderr).
+ * Runtime diagnostics are debug-gated since the 2026-12-14 leak.
+ */
+async function withDebug(fn) {
+	const prevDebug = process.env.PI_WEBAIO_DEBUG;
+	const origError = console.error;
+	const lines = [];
+	process.env.PI_WEBAIO_DEBUG = "1";
+	console.error = (...args) => lines.push(args.join(" "));
+	try {
+		const value = await fn();
+		return { value, lines };
+	} finally {
+		console.error = origError;
+		if (prevDebug === undefined) delete process.env.PI_WEBAIO_DEBUG;
+		else process.env.PI_WEBAIO_DEBUG = prevDebug;
+	}
+}
+
 // ─── Tests ───────────────────────────────────────────────────────────
 
 test("missing directory is a no-op", async () => {
@@ -67,7 +87,7 @@ export default {
 	assert.strictEqual(typeof loaded[0].extract, "function");
 });
 
-test("invalid module skipped with warning", async (t) => {
+test("invalid module skipped with debug trace", async (t) => {
 	const dir = await makeTempDir();
 	t.after(() => rm(dir, { recursive: true, force: true }));
 
@@ -79,39 +99,31 @@ export default {
 };
 `);
 
-	const warnings = [];
-	const origWarn = console.warn;
-	console.warn = (...args) => warnings.push(args.join(" "));
-
-	const loaded = await loadUserExtractors(dir);
-
-	console.warn = origWarn;
+	const { value: loaded, lines: warnings } = await withDebug(() =>
+		loadUserExtractors(dir),
+	);
 
 	assert.strictEqual(loaded.length, 0);
 	assert.ok(
 		warnings.some((w) => w.includes("bad.mjs")),
-		"Expected a warning mentioning bad.mjs",
+		"Expected a debug trace mentioning bad.mjs",
 	);
 });
 
-test("module with syntax error is skipped with warning", async (t) => {
+test("module with syntax error is skipped with debug trace", async (t) => {
 	const dir = await makeTempDir();
 	t.after(() => rm(dir, { recursive: true, force: true }));
 
 	await writeMjs(dir, "broken.mjs", `this is not valid javascript @@@@`);
 
-	const warnings = [];
-	const origWarn = console.warn;
-	console.warn = (...args) => warnings.push(args.join(" "));
-
-	const loaded = await loadUserExtractors(dir);
-
-	console.warn = origWarn;
+	const { value: loaded, lines: warnings } = await withDebug(() =>
+		loadUserExtractors(dir),
+	);
 
 	assert.strictEqual(loaded.length, 0);
 	assert.ok(
 		warnings.some((w) => w.includes("broken.mjs")),
-		"Expected a warning mentioning broken.mjs",
+		"Expected a debug trace mentioning broken.mjs",
 	);
 });
 
@@ -188,31 +200,20 @@ export default {
 
 	await initUserExtractors(dir);
 
-	const warnings = [];
-	const origWarn = console.warn;
-	console.warn = (...args) => warnings.push(args.join(" "));
-
 	// The URL doesn't match any built-in extractor, so we should get null (not a throw)
-	let threw = false;
-	let result = null;
-	try {
-		result = await runVerticalExtractor(
+	const { value: result, lines: warnings } = await withDebug(() =>
+		runVerticalExtractor(
 			"https://hackernews-special.test/item?id=1",
 			noFetch,
 			noFetch,
 			noFetch,
-		);
-	} catch {
-		threw = true;
-	}
+		),
+	);
 
-	console.warn = origWarn;
-
-	assert.strictEqual(threw, false, "runVerticalExtractor must not throw");
 	assert.strictEqual(result, null, "should return null when all extractors fail/miss");
 	assert.ok(
 		warnings.some((w) => w.includes("intentional test error")),
-		"Expected warning about the error",
+		"Expected debug trace about the error",
 	);
 });
 

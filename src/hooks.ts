@@ -9,6 +9,8 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { PullResult } from "./types.ts";
+import { debug } from "./debug.ts";
+import { matchGlob as matchWildcardGlob } from "./glob.ts";
 
 // ─── Types ───────────────────────────────────────────────────────────
 
@@ -39,35 +41,13 @@ interface RegisteredHook {
 
 // ─── Minimal glob matcher (supports * and ** over URL strings) ───────
 
-function globToRegex(pattern: string): RegExp {
-	let src = "";
-	let i = 0;
-	// Bound the pattern size so a pathological glob cannot build a
-	// pathological regex (opengrep ReDoS hardening); globs are config-file
-	// inputs but the guard is cheap.
-	const maxLen = 4096;
-	while (i < pattern.length && i < maxLen) {
-		if (pattern[i] === "*" && pattern[i + 1] === "*") {
-			src += ".*";
-			i += 2;
-			if (pattern[i] === "/") i++;
-		} else if (pattern[i] === "*") {
-			src += "[^/]*";
-			i++;
-		} else {
-			src += pattern[i]!.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-			i++;
-		}
-	}
-	return new RegExp(`^${src}$`);
-}
+const HOOK_PATTERN_MAX_LENGTH = 4096;
 
 function matchGlob(pattern: string, url: string): boolean {
-	try {
-		return globToRegex(pattern).test(url);
-	} catch {
-		return false;
-	}
+	return matchWildcardGlob(pattern.slice(0, HOOK_PATTERN_MAX_LENGTH), url, {
+		singleStarExcludesSlash: true,
+		consumeSlashAfterGlobstar: true,
+	});
 }
 
 // ─── State ───────────────────────────────────────────────────────────
@@ -121,8 +101,9 @@ export async function initUserHooks(dirPath?: string): Promise<void> {
 			_hooks = [];
 			return;
 		}
-		console.error(
-			`[pi-webaio] Cannot read hooks directory ${dir}: ${(err as Error).message}`,
+		debug(
+			"hooks",
+			`Cannot read hooks directory ${dir}: ${(err as Error).message}`,
 		);
 		_hooks = [];
 		return;
@@ -139,8 +120,9 @@ export async function initUserHooks(dirPath?: string): Promise<void> {
 		try {
 			rawMod = await import(pathToFileURL(filePath).href);
 		} catch (err) {
-			console.error(
-				`[pi-webaio] Failed to import hook ${filePath}: ${(err as Error).message}`,
+			debug(
+				"hooks",
+				`Failed to import hook ${filePath}: ${(err as Error).message}`,
 			);
 			continue;
 		}
@@ -152,7 +134,7 @@ export async function initUserHooks(dirPath?: string): Promise<void> {
 
 		const result = validate(candidate);
 		if (typeof result === "string") {
-			console.error(`[pi-webaio] Skipping hook ${filePath}: ${result}`);
+			debug("hooks", `Skipping hook ${filePath}: ${result}`);
 			continue;
 		}
 
@@ -179,7 +161,7 @@ export function getUserHooks(): RegisteredHook[] {
 /**
  * Run all matching afterFetch hooks in load order.
  * Each hook receives the output of the previous one.
- * Throwing hooks are skipped with a console.error.
+ * Throwing hooks are skipped with a debug trace.
  */
 export async function runAfterFetchHooks(
 	url: string,
@@ -194,8 +176,9 @@ export async function runAfterFetchHooks(
 			const out = await hook.afterFetch(url, { ...ctx, html });
 			if (out != null) html = out;
 		} catch (err) {
-			console.error(
-				`[pi-webaio] afterFetch hook ${hook.filePath} threw for ${url}: ${(err as Error).message}`,
+			debug(
+				"hooks",
+				`afterFetch hook ${hook.filePath} threw for ${url}: ${(err as Error).message}`,
 			);
 		}
 	}
@@ -207,7 +190,7 @@ export async function runAfterFetchHooks(
 /**
  * Run all matching afterExtract hooks in load order.
  * Each hook receives the output of the previous one.
- * Throwing hooks are skipped with a console.error.
+ * Throwing hooks are skipped with a debug trace.
  */
 export async function runAfterExtractHooks(
 	url: string,
@@ -222,8 +205,9 @@ export async function runAfterExtractHooks(
 			const out = await hook.afterExtract(url, current);
 			if (out != null) current = out;
 		} catch (err) {
-			console.error(
-				`[pi-webaio] afterExtract hook ${hook.filePath} threw for ${url}: ${(err as Error).message}`,
+			debug(
+				"hooks",
+				`afterExtract hook ${hook.filePath} threw for ${url}: ${(err as Error).message}`,
 			);
 		}
 	}

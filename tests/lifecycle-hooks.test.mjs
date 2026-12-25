@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { blankCommentsAndStrings } from "./helpers.mjs";
 import {
 	initUserHooks,
 	getUserHooks,
@@ -28,6 +29,26 @@ async function writeMjs(dir, filename, content) {
 	const p = join(dir, filename);
 	await writeFile(p, content, "utf8");
 	return p;
+}
+
+/**
+ * Run `fn` with PI_WEBAIO_DEBUG=1 and capture the debug() lines (stderr).
+ * Runtime diagnostics are debug-gated since the 2026-12-14 leak.
+ */
+async function withDebug(fn) {
+	const prevDebug = process.env.PI_WEBAIO_DEBUG;
+	const origError = console.error;
+	const lines = [];
+	process.env.PI_WEBAIO_DEBUG = "1";
+	console.error = (...args) => lines.push(args.join(" "));
+	try {
+		const value = await fn();
+		return { value, lines };
+	} finally {
+		console.error = origError;
+		if (prevDebug === undefined) delete process.env.PI_WEBAIO_DEBUG;
+		else process.env.PI_WEBAIO_DEBUG = prevDebug;
+	}
 }
 
 /** Reset hook registry to a clean state after each test */
@@ -107,6 +128,112 @@ export default {
 	});
 	assert.ok(!result.includes("<!--matched-->"), "hook must not run for non-matching URL");
 	assert.strictEqual(result, "<html></html>");
+});
+
+test("glob matching — * stays within one path segment, ** crosses slashes", async (t) => {
+	const dir = await makeTempDir();
+	t.after(async () => {
+		await rm(dir, { recursive: true, force: true });
+		await resetHooks();
+	});
+
+	await writeMjs(dir, "single.mjs", `
+export default {
+  pattern: "https://example.com/*",
+  afterFetch(url, ctx) { return ctx.html + "<!--single-->"; },
+};
+`);
+	await initUserHooks(dir);
+	const single = await runAfterFetchHooks("https://example.com/a/b", {
+		status: 200,
+		headers: {},
+		html: "<html></html>",
+	});
+	assert.ok(!single.includes("<!--single-->"), "single * must not cross /");
+
+	await writeMjs(dir, "double.mjs", `
+export default {
+  pattern: "https://example.com/**",
+  afterFetch(url, ctx) { return ctx.html + "<!--double-->"; },
+};
+`);
+	await initUserHooks(dir);
+	const double = await runAfterFetchHooks("https://example.com/a/b", {
+		status: 200,
+		headers: {},
+		html: "<html></html>",
+	});
+	assert.ok(double.includes("<!--double-->"), "** must cross /");
+});
+
+test("glob matching — regex metacharacters are literals", async (t) => {
+	const dir = await makeTempDir();
+	t.after(async () => {
+		await rm(dir, { recursive: true, force: true });
+		await resetHooks();
+	});
+
+	await writeMjs(dir, "dot.mjs", `
+export default {
+  pattern: "https://example.com/a.b",
+  afterFetch(url, ctx) { return ctx.html + "<!--dot-->"; },
+};
+`);
+	await initUserHooks(dir);
+	const other = await runAfterFetchHooks("https://example.com/axb", {
+		status: 200,
+		headers: {},
+		html: "<html></html>",
+	});
+	assert.ok(!other.includes("<!--dot-->"), ". must match a literal dot only");
+	const exact = await runAfterFetchHooks("https://example.com/a.b", {
+		status: 200,
+		headers: {},
+		html: "<html></html>",
+	});
+	assert.ok(exact.includes("<!--dot-->"), "literal pattern must match itself");
+});
+
+test("glob matching — ? is a literal, not a regex quantifier", async (t) => {
+	// Old globToRegex escaped everything except ?/*, so a URL pattern with a
+	// query string built a regex quantifier (or threw) instead of matching ?.
+	const dir = await makeTempDir();
+	t.after(async () => {
+		await rm(dir, { recursive: true, force: true });
+		await resetHooks();
+	});
+
+	await writeMjs(dir, "query.mjs", `
+export default {
+  pattern: "https://example.com/search?q=*",
+  afterFetch(url, ctx) { return ctx.html + "<!--query-->"; },
+};
+`);
+	await initUserHooks(dir);
+	const matched = await runAfterFetchHooks("https://example.com/search?q=abc", {
+		status: 200,
+		headers: {},
+		html: "<html></html>",
+	});
+	assert.ok(matched.includes("<!--query-->"), "? must match a literal question mark");
+	const other = await runAfterFetchHooks("https://example.com/searchxq=abc", {
+		status: 200,
+		headers: {},
+		html: "<html></html>",
+	});
+	assert.ok(!other.includes("<!--query-->"), "? must not act as an optional-character quantifier");
+});
+
+test("hook glob matcher builds no RegExp from the pattern (opengrep detect-non-literal-regexp)", async () => {
+	// Recurrence prevented: opengrep flagged src/hooks.ts:63 `new RegExp(^${src}$)`
+	// where `src` is derived from the user hook `pattern` (ReDoS / dynamic RegExp).
+	// The glob matcher must stay a pure string matcher; comments/strings blanked
+	// so prose cannot satisfy the guard.
+	const code = await blankCommentsAndStrings(new URL("../src/hooks.ts", import.meta.url));
+	assert.ok(
+		!/\bRegExp\s*\(/.test(code),
+		"src/hooks.ts must not construct a RegExp from the hook glob pattern",
+	);
 });
 
 test("afterFetch hook transforms html", async (t) => {
@@ -207,25 +334,14 @@ export default {
 
 	await initUserHooks(dir);
 
-	const errors = [];
-	const origError = console.error;
-	console.error = (...args) => errors.push(args.join(" "));
-
-	let threw = false;
-	let result;
-	try {
-		result = await runAfterFetchHooks("https://example.com/", {
+	const { value: result, lines: errors } = await withDebug(() =>
+		runAfterFetchHooks("https://example.com/", {
 			status: 200,
 			headers: {},
 			html: "<html>original</html>",
-		});
-	} catch {
-		threw = true;
-	}
+		}),
+	);
 
-	console.error = origError;
-
-	assert.strictEqual(threw, false, "runAfterFetchHooks must not throw");
 	assert.strictEqual(result, "<html>original</html>", "original html must be returned when hook throws");
 	assert.ok(
 		errors.some((e) => e.includes("intentional afterFetch error")),
@@ -249,22 +365,11 @@ export default {
 
 	await initUserHooks(dir);
 
-	const errors = [];
-	const origError = console.error;
-	console.error = (...args) => errors.push(args.join(" "));
-
 	const input = { ok: true, url: "https://example.com/", title: "T", content: "C" };
-	let threw = false;
-	let result;
-	try {
-		result = await runAfterExtractHooks("https://example.com/", input);
-	} catch {
-		threw = true;
-	}
+	const { value: result, lines: errors } = await withDebug(() =>
+		runAfterExtractHooks("https://example.com/", input),
+	);
 
-	console.error = origError;
-
-	assert.strictEqual(threw, false, "runAfterExtractHooks must not throw");
 	assert.deepStrictEqual(result, input, "original result must be returned when hook throws");
 	assert.ok(
 		errors.some((e) => e.includes("intentional afterExtract error")),
@@ -329,19 +434,53 @@ export default {
 };
 `);
 
-	const errors = [];
-	const origError = console.error;
-	console.error = (...args) => errors.push(args.join(" "));
-
-	await initUserHooks(dir);
-
-	console.error = origError;
+	const { lines: errors } = await withDebug(() => initUserHooks(dir));
 
 	assert.strictEqual(getUserHooks().length, 0, "invalid hook must not be registered");
 	assert.ok(
 		errors.some((e) => e.includes("bad-hook.mjs")),
 		"Expected an error mentioning bad-hook.mjs",
 	);
+});
+
+test("hook failures print nothing when PI_WEBAIO_DEBUG is unset", async (t) => {
+	const dir = await makeTempDir();
+	t.after(async () => {
+		await rm(dir, { recursive: true, force: true });
+		await resetHooks();
+	});
+
+	await writeMjs(dir, "silent-thrower.mjs", `
+export default {
+  pattern: "https://**",
+  afterFetch() { throw new Error("boom"); },
+};
+`);
+	await writeMjs(dir, "silent-bad.mjs", `
+export default { notAValidHook: true };
+`);
+
+	const prevDebug = process.env.PI_WEBAIO_DEBUG;
+	delete process.env.PI_WEBAIO_DEBUG;
+	const lines = [];
+	const origError = console.error;
+	const origWarn = console.warn;
+	console.error = (...args) => lines.push(args.join(" "));
+	console.warn = (...args) => lines.push(args.join(" "));
+	try {
+		await initUserHooks(dir);
+		const result = await runAfterFetchHooks("https://example.com/", {
+			status: 200,
+			headers: {},
+			html: "<p>x</p>",
+		});
+		assert.strictEqual(result, "<p>x</p>");
+	} finally {
+		console.error = origError;
+		console.warn = origWarn;
+		if (prevDebug !== undefined) process.env.PI_WEBAIO_DEBUG = prevDebug;
+	}
+	assert.deepStrictEqual(lines, [], "no terminal output without PI_WEBAIO_DEBUG");
 });
 
 test("no hooks loaded means runners are near-zero-cost no-ops", async () => {
