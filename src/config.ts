@@ -24,6 +24,9 @@
  *     },
  *     "parallel": {
  *       "apiKey": "..."
+ *     },
+ *     "brave": {
+ *       "apiKey": "..."
  *     }
  *   }
  *
@@ -31,6 +34,7 @@
  *   TINYFISH_API_KEY=sk-tinyfish-...
  *   FIRECRAWL_API_KEY=fc-...
  *   PARALLEL_API_KEY=...
+ *   BRAVE_API_KEY=...
  */
 
 import { accessSync, constants, readFileSync } from "node:fs";
@@ -65,6 +69,9 @@ interface UserConfig {
 		apiKey?: string;
 	};
 	parallel?: {
+		apiKey?: string;
+	};
+	brave?: {
 		apiKey?: string;
 	};
 }
@@ -192,4 +199,18 @@ export function resolveParallelConfigKey(): string | null {
 	const fromEnv = loadDotEnv();
 	if (fromEnv.PARALLEL_API_KEY) return fromEnv.PARALLEL_API_KEY;
 	return process.env.PARALLEL_API_KEY ?? null;
+}
+
+/**
+ * Resolve the Brave Search API key, checked in order:
+ *   1. `~/.piwebaio/config` JSON (`brave.apiKey`)
+ *   2. `~/.piwebaio/.env` (`BRAVE_API_KEY=...`)
+ *   3. `BRAVE_API_KEY` environment variable
+ */
+export function resolveBraveConfigKey(): string | null {
+	const fromJson = getConfig<string>("brave.apiKey");
+	if (fromJson) return fromJson;
+	const fromEnv = loadDotEnv();
+	if (fromEnv.BRAVE_API_KEY) return fromEnv.BRAVE_API_KEY;
+	return process.env.BRAVE_API_KEY ?? null;
 }
