@@ -8,7 +8,7 @@
  * Search API:  POST https://api.firecrawl.dev/v2/search  body: { query, limit }
  *   response: { success, data: { web: [{ title, url, description }] } }
  * Scrape API:  POST https://api.firecrawl.dev/v2/scrape  body: { url, formats }
- *   response: { success, data: { markdown, metadata } }
+ *   response: { success, data: { markdown, rawHtml, metadata } }
  *   v2 may serve a cached copy up to 2 days old (its default `maxAge`).
  *
  * Rate-limit handling: 429 responses trigger an in-memory cooldown so
@@ -215,6 +215,7 @@ export interface FirecrawlScrapeResult {
 	title?: string;
 	description?: string;
 	markdown?: string;
+	rawHtml?: string;
 	language?: string;
 }
 
@@ -240,7 +241,7 @@ function firstText(value: MetadataText | undefined): string | undefined {
  */
 export async function fetchFirecrawl(
 	url: string,
-	options: { formats?: Array<"markdown" | "html"> } = {},
+	options: { formats?: Array<"markdown" | "rawHtml"> } = {},
 ): Promise<FirecrawlScrapeOutcome> {
 	// Skip if rate-limited
 	if (isFirecrawlRateLimited()) {
@@ -274,7 +275,7 @@ export async function fetchFirecrawl(
 			success: boolean;
 			data?: {
 				markdown?: string;
-				html?: string;
+				rawHtml?: string;
 				metadata?: {
 					title?: MetadataText;
 					description?: MetadataText;
@@ -295,6 +296,7 @@ export async function fetchFirecrawl(
 			title: firstText(body.data.metadata?.title),
 			description: firstText(body.data.metadata?.description),
 			markdown: body.data.markdown,
+			rawHtml: body.data.rawHtml,
 			language: firstText(body.data.metadata?.language),
 		};
 	} catch (err) {

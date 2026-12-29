@@ -336,6 +336,29 @@ async function webfetchViaFirecrawl(params) {
 	return r.content.map((c) => c.text ?? "").join("\n");
 }
 
+test("aio-webfetch firecrawl + format html returns the page HTML", async () => {
+	const calls = mockFetch(() =>
+		jsonResponse(200, {
+			success: true,
+			data: {
+				markdown: "Body text.",
+				rawHtml: "<html><body><p>Body text.</p></body></html>",
+				metadata: { title: "T" },
+			},
+		}),
+	);
+	const text = await webfetchViaFirecrawl({ format: "html" });
+	assert.deepEqual(JSON.parse(calls[0].init.body).formats, ["markdown", "rawHtml"]);
+	assert.match(text, /<p>Body text\.<\/p>/);
+	assert.doesNotMatch(text, /returned no content/);
+});
+
+test("aio-webfetch firecrawl + format html never passes markdown off as HTML", async () => {
+	mockFetch(() => jsonResponse(200, { success: true, data: { markdown: "Body." } }));
+	const text = await webfetchViaFirecrawl({ format: "html" });
+	assert.match(text, /Firecrawl returned no content/);
+});
+
 test("aio-webfetch names the reason a Firecrawl scrape failed", async () => {
 	mockFetch(() => jsonResponse(410, { success: false, code: "ENDPOINT_REMOVED" }));
 	const text = await webfetchViaFirecrawl({});

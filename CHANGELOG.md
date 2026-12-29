@@ -58,6 +58,9 @@ All notable changes to pi-webaio will be documented in this file.
   `HTTP 410`, rate-limited, cooled down or error instead of "0 results", and
   `aio-webfetch` appends the reason to `Firecrawl scrape failed`. The 429 cooldown
   honours a `Retry-After` header.
+- **`aio-webfetch` with `firecrawl: true` and `format: "html"` returns HTML.** It asked
+  Firecrawl for HTML only, then looked for markdown and always reported
+  "Firecrawl returned no content".
 
 - **Runtime diagnostics no longer leak to the terminal by default.** Unconditional
   `console.error`/`console.warn` writes in `fetch.ts` (`[FETCH] All N attempts failed …`,
