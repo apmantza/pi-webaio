@@ -5,8 +5,11 @@
  * For higher rate limits, set `FIRECRAWL_API_KEY` in `~/.piwebaio/config`,
  * `~/.piwebaio/.env`, or the environment.
  *
- * Search API:  POST https://api.firecrawl.dev/v1/search  body: { query, limit }
- * Scrape API:  POST https://api.firecrawl.dev/v1/scrape  body: { url, formats }
+ * Search API:  POST https://api.firecrawl.dev/v2/search  body: { query, limit }
+ *   response: { success, data: { web: [{ title, url, description }] } }
+ * Scrape API:  POST https://api.firecrawl.dev/v2/scrape  body: { url, formats }
+ *   response: { success, data: { markdown, metadata } }
+ *   v2 may serve a cached copy up to 2 days old (its default `maxAge`).
  *
  * Rate-limit handling: 429 responses trigger an in-memory cooldown so
  * subsequent requests are skipped until the cooldown expires.
@@ -36,6 +39,23 @@ function recordRateLimit(retryAfterSeconds = 600): void {
 	);
 }
 
+/** Reset the rate-limit cooldown (used by tests). */
+export function resetFirecrawlRateLimit(): void {
+	rateLimitedUntil = 0;
+}
+
+/** Enter the rate-limit cooldown for as long as the 429 body asks. */
+async function handleRateLimitResponse(res: Response): Promise<void> {
+	let retryAfter = 600;
+	try {
+		const body = (await res.json()) as { retry_after_seconds?: number };
+		if (body.retry_after_seconds) retryAfter = body.retry_after_seconds;
+	} catch {
+		/* ignore parse error */
+	}
+	recordRateLimit(retryAfter);
+}
+
 // ─── API key resolution ────────────────────────────────────────────
 
 function resolveApiKey(): string | null {
@@ -60,6 +80,12 @@ export interface FirecrawlSearchResult {
 	domain: string;
 }
 
+interface FirecrawlRawSearchResult {
+	title?: string;
+	url?: string;
+	description?: string;
+}
+
 /**
  * Search via Firecrawl Search API.
  * Works keyless (rate-limited) or with an API key for higher limits.
@@ -76,7 +102,7 @@ export async function searchFirecrawl(
 
 	const start = Date.now();
 	try {
-		const res = await fetch("https://api.firecrawl.dev/v1/search", {
+		const res = await fetch("https://api.firecrawl.dev/v2/search", {
 			method: "POST",
 			headers: buildHeaders(),
 			body: JSON.stringify({
@@ -88,14 +114,7 @@ export async function searchFirecrawl(
 
 		// Handle 429 rate-limit
 		if (res.status === 429) {
-			let retryAfter = 600;
-			try {
-				const body = (await res.json()) as { retry_after_seconds?: number };
-				if (body.retry_after_seconds) retryAfter = body.retry_after_seconds;
-			} catch {
-				/* ignore parse error */
-			}
-			recordRateLimit(retryAfter);
+			await handleRateLimitResponse(res);
 			return { results: [], latencyMs };
 		}
 
@@ -106,19 +125,16 @@ export async function searchFirecrawl(
 
 		const body = (await res.json()) as {
 			success: boolean;
-			data?: Array<{
-				title?: string;
-				url?: string;
-				description?: string;
-			}>;
+			data?: { web?: FirecrawlRawSearchResult[] };
 		};
 
-		if (!body.success || !Array.isArray(body.data)) {
-			debug("firecrawl", "search returned no data array");
+		const items = body.data?.web;
+		if (!body.success || !Array.isArray(items)) {
+			debug("firecrawl", "search returned no data.web array");
 			return { results: [], latencyMs };
 		}
 
-		const results = body.data
+		const results = items
 			.map((r) => ({
 				title: (r.title ?? "").trim(),
 				url: (r.url ?? "").trim(),
@@ -152,6 +168,17 @@ export interface FirecrawlScrapeResult {
 	language?: string;
 }
 
+/** v2 metadata fields may repeat, in which case they arrive as an array. */
+type MetadataText = string | string[] | null;
+
+/** First non-empty string of a metadata field. */
+function firstText(value: MetadataText | undefined): string | undefined {
+	const values = Array.isArray(value) ? value : [value];
+	return values
+		.map((v) => (typeof v === "string" ? v.trim() : ""))
+		.find((v) => v !== "");
+}
+
 /**
  * Fetch a URL via Firecrawl Scrape API.
  * Works keyless (rate-limited) or with an API key for higher limits.
@@ -167,7 +194,7 @@ export async function fetchFirecrawl(
 	}
 
 	try {
-		const res = await fetch("https://api.firecrawl.dev/v1/scrape", {
+		const res = await fetch("https://api.firecrawl.dev/v2/scrape", {
 			method: "POST",
 			headers: buildHeaders(),
 			body: JSON.stringify({
@@ -178,14 +205,7 @@ export async function fetchFirecrawl(
 
 		// Handle 429 rate-limit
 		if (res.status === 429) {
-			let retryAfter = 600;
-			try {
-				const body = (await res.json()) as { retry_after_seconds?: number };
-				if (body.retry_after_seconds) retryAfter = body.retry_after_seconds;
-			} catch {
-				/* ignore parse error */
-			}
-			recordRateLimit(retryAfter);
+			await handleRateLimitResponse(res);
 			return null;
 		}
 
@@ -200,9 +220,9 @@ export async function fetchFirecrawl(
 				markdown?: string;
 				html?: string;
 				metadata?: {
-					title?: string;
-					description?: string;
-					language?: string;
+					title?: MetadataText;
+					description?: MetadataText;
+					language?: MetadataText;
 					sourceURL?: string;
 				};
 			};
@@ -215,10 +235,10 @@ export async function fetchFirecrawl(
 
 		return {
 			url: body.data.metadata?.sourceURL ?? url,
-			title: body.data.metadata?.title,
-			description: body.data.metadata?.description,
+			title: firstText(body.data.metadata?.title),
+			description: firstText(body.data.metadata?.description),
 			markdown: body.data.markdown,
-			language: body.data.metadata?.language,
+			language: firstText(body.data.metadata?.language),
 		};
 	} catch (err) {
 		debug(

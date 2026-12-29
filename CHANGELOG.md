@@ -47,6 +47,14 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Fixed
 
+- **Firecrawl client moved to the v2 API.** `searchFirecrawl` and `fetchFirecrawl`
+  (`src/firecrawl.ts`) now call `POST https://api.firecrawl.dev/v2/search` and
+  `/v2/scrape`. The v1 endpoints were removed upstream and answered HTTP 410
+  `ENDPOINT_REMOVED`, so the Firecrawl search lane contributed zero results and every
+  `firecrawl: true` fetch failed. Search results are now read from `data.web`, and
+  array-valued page metadata (allowed in v2) is reduced to its first text. v2 may serve
+  a cached copy up to 2 days old (its default `maxAge`).
+
 - **Runtime diagnostics no longer leak to the terminal by default.** Unconditional
   `console.error`/`console.warn` writes in `fetch.ts` (`[FETCH] All N attempts failed …`,
   secret/SSRF blocks, oversize responses), `content.ts`/`paywall.ts` bypass traces,
