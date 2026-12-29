@@ -54,6 +54,9 @@ All notable changes to pi-webaio will be documented in this file.
   `firecrawl: true` fetch failed. Search results are now read from `data.web`, and
   array-valued page metadata (allowed in v2) is reduced to its first text. v2 may serve
   a cached copy up to 2 days old (its default `maxAge`).
+- **Firecrawl failures now say why.** `aio-websearch` reports the FireCrawl lane as
+  `HTTP 410`, rate-limited, cooled down or error instead of "0 results", and
+  `aio-webfetch` appends the reason to `Firecrawl scrape failed`.
 
 - **Runtime diagnostics no longer leak to the terminal by default.** Unconditional
   `console.error`/`console.warn` writes in `fetch.ts` (`[FETCH] All N attempts failed …`,

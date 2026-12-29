@@ -7,6 +7,8 @@ import {
 	isFirecrawlRateLimited,
 	resetFirecrawlRateLimit,
 } from "../src/firecrawl.ts";
+import { registerWebfetchTool } from "../src/tools/webfetch.ts";
+import { makeFakes, tool as websearchTool } from "../scripts/bench-search.mjs";
 import { isolateApiClient, jsonResponse, mockFetch } from "./helpers.mjs";
 
 // ─── Test scaffolding ───────────────────────────────────────────────
@@ -113,19 +115,21 @@ test("searchFirecrawl filters results without title or url", async () => {
 	assert.equal(r.results[0].url, "https://a.example/");
 });
 
-test("searchFirecrawl treats a non-ok response as empty results", async () => {
+test("searchFirecrawl reports the HTTP status of a non-ok response", async () => {
 	process.env.FIRECRAWL_API_KEY = "fc-key-value-1";
 	mockFetch(() => jsonResponse(410, { success: false, code: "ENDPOINT_REMOVED" }));
 	const r = await searchFirecrawl("q");
 	assert.deepEqual(r.results, []);
+	assert.equal(r.status, "http_410");
 	assert.equal(typeof r.latencyMs, "number");
 });
 
-test("searchFirecrawl treats a body without a web array as empty", async () => {
+test("searchFirecrawl reports a body without a web array as an error, not as empty", async () => {
 	process.env.FIRECRAWL_API_KEY = "fc-key-value-1";
 	mockFetch(() => jsonResponse(200, { success: true, data: { news: [] } }));
 	const r = await searchFirecrawl("q");
 	assert.deepEqual(r.results, []);
+	assert.equal(r.status, "error");
 });
 
 test("searchFirecrawl degrades to empty results on a network error", async () => {
@@ -135,6 +139,15 @@ test("searchFirecrawl degrades to empty results on a network error", async () =>
 	});
 	const r = await searchFirecrawl("q");
 	assert.deepEqual(r.results, []);
+	assert.equal(r.status, "error");
+});
+
+test("searchFirecrawl separates ok from a genuinely empty result", async () => {
+	const web = [{ url: "https://a.example/", title: "A" }];
+	mockFetch(() => jsonResponse(200, { success: true, data: { web } }));
+	assert.equal((await searchFirecrawl("q")).status, "ok");
+	mockFetch(() => jsonResponse(200, { success: true, data: { web: [] } }));
+	assert.equal((await searchFirecrawl("q")).status, "empty");
 });
 
 test("a 429 search response enters a cooldown and skips the next search", async () => {
@@ -146,13 +159,27 @@ test("a 429 search response enters a cooldown and skips the next search", async 
 	});
 	const first = await searchFirecrawl("q");
 	assert.deepEqual(first.results, []);
+	assert.equal(first.status, "quota");
 	assert.equal(isFirecrawlRateLimited(), true);
 	const second = await searchFirecrawl("q");
 	assert.deepEqual(second.results, []);
 	assert.equal(calls, 1, "second search must be skipped during cooldown");
 	assert.equal(second.latencyMs, 0);
+	assert.equal(second.status, "cooled_down");
 	resetFirecrawlRateLimit();
 	assert.equal(isFirecrawlRateLimited(), false);
+});
+
+test("aio-websearch shows why the FireCrawl lane failed", async () => {
+	mockFetch(() => jsonResponse(410, { success: false, code: "ENDPOINT_REMOVED" }));
+	const { deps } = makeFakes({ cdp: false });
+	const { execute } = websearchTool({ ...deps, searchFirecrawl });
+	const r = await execute("t", { query: "firecrawl-410-visible" }, undefined, () => {});
+	assert.equal(r.details.engineStatus.firecrawl.status, "http_410");
+	assert.match(r.content[0].text, /FireCrawl: HTTP 410/);
+	const row = r.details.providers.find((p) => p.id === "firecrawl");
+	assert.equal(row.status, "error");
+	assert.equal(row.detail, "HTTP 410");
 });
 
 // ─── Scrape API (v2) ─────────────────────────────────────────────────
@@ -197,6 +224,7 @@ test("fetchFirecrawl maps markdown and metadata from the v2 response", async () 
 		}),
 	);
 	const r = await fetchFirecrawl("https://example.com");
+	assert.equal(r.ok, true);
 	assert.equal(r.url, "https://example.com/");
 	assert.equal(r.title, "Example Domain");
 	assert.equal(r.description, "An example page");
@@ -219,18 +247,51 @@ test("fetchFirecrawl takes the first text of array-valued metadata", async () =>
 	assert.equal(r.language, undefined);
 });
 
-test("fetchFirecrawl treats a non-ok response as null", async () => {
+test("fetchFirecrawl reports the HTTP status and API code of a non-ok response", async () => {
 	process.env.FIRECRAWL_API_KEY = "fc-key-value-1";
 	mockFetch(() => jsonResponse(410, { success: false, code: "ENDPOINT_REMOVED" }));
 	const r = await fetchFirecrawl("https://example.com");
-	assert.equal(r, null);
+	assert.deepEqual(r, { ok: false, error: "HTTP 410 (ENDPOINT_REMOVED)" });
 });
 
-test("fetchFirecrawl degrades to null on a network error", async () => {
+test("fetchFirecrawl reports a 429 and the cooldown that follows", async () => {
+	const calls = mockFetch(() => jsonResponse(429, {}));
+	const first = await fetchFirecrawl("https://example.com");
+	assert.deepEqual(first, { ok: false, error: "rate-limited (HTTP 429)" });
+	const second = await fetchFirecrawl("https://example.com");
+	assert.deepEqual(second, { ok: false, error: "rate-limited (cooling down)" });
+	assert.equal(calls.length, 1);
+});
+
+test("fetchFirecrawl reports a network error", async () => {
 	process.env.FIRECRAWL_API_KEY = "fc-key-value-1";
 	mockFetch(() => {
 		throw new Error("connection reset");
 	});
 	const r = await fetchFirecrawl("https://example.com");
-	assert.equal(r, null);
+	assert.deepEqual(r, { ok: false, error: "connection reset" });
+});
+
+// ─── aio-webfetch with `firecrawl: true` ─────────────────────────────
+
+async function webfetchViaFirecrawl(params) {
+	let execute;
+	registerWebfetchTool({
+		registerTool: (def) => {
+			if (def.name === "aio-webfetch") execute = def.execute;
+		},
+	});
+	const r = await execute(
+		"t",
+		{ url: "https://example.com/firecrawl-test", firecrawl: true, ...params },
+		undefined,
+		() => {},
+	);
+	return r.content.map((c) => c.text ?? "").join("\n");
+}
+
+test("aio-webfetch names the reason a Firecrawl scrape failed", async () => {
+	mockFetch(() => jsonResponse(410, { success: false, code: "ENDPOINT_REMOVED" }));
+	const text = await webfetchViaFirecrawl({});
+	assert.match(text, /Firecrawl scrape failed: HTTP 410 \(ENDPOINT_REMOVED\)/);
 });

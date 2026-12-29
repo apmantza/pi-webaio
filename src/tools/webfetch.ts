@@ -1513,7 +1513,7 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 								const fcResult = await fetchFirecrawl(url.href, {
 									formats: [(params.format as string) === "html" ? "html" : "markdown"],
 								});
-								if (fcResult && fcResult.markdown) {
+								if (fcResult.ok && fcResult.markdown) {
 									result = {
 										ok: true,
 										url: fcResult.url,
@@ -1526,9 +1526,9 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 									result = {
 										ok: false,
 										url: url.href,
-										error: fcResult
+										error: fcResult.ok
 											? "Firecrawl returned no content"
-											: "Firecrawl scrape failed",
+											: `Firecrawl scrape failed: ${fcResult.error}`,
 									};
 								}
 							} else {
