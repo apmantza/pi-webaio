@@ -10,8 +10,13 @@
  * Only put test-only utilities here.
  */
 
-import { parseHTML } from "linkedom";
+import { afterEach, beforeEach } from "node:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseHTML } from "linkedom";
+import { setConfigDir } from "../src/config.ts";
 
 /**
  * Blank comments (and optionally string literals) so a comment that QUOTES the
@@ -218,4 +223,66 @@ export function createSessionCache({
 	}
 
 	return { store, getStoredContent, storeContent, cleanupSessionCache };
+}
+
+// ─── API provider clients (Firecrawl, Parallel) ─────────────────────
+
+/** Install a fetch mock; returns the array of recorded calls. */
+export function mockFetch(handler) {
+	const calls = [];
+	globalThis.fetch = async (url, init) => {
+		calls.push({ url: String(url), init });
+		return handler(url, init, calls);
+	};
+	return calls;
+}
+
+export function jsonResponse(status, body, headers = {}) {
+	return {
+		status,
+		ok: status >= 200 && status < 300,
+		headers: new Headers(headers),
+		json: async () => body,
+		text: async () => JSON.stringify(body),
+	};
+}
+
+/**
+ * Isolate every test of an API client suite: no key in the environment, an
+ * empty config dir, no cooldown left over, and the real fetch restored after.
+ * Returns `makeConfigDir` for tests that need a config file or `.env`.
+ */
+export function isolateApiClient({ name, envKey, resetRateLimit }) {
+	const realFetch = globalThis.fetch;
+	const savedEnv = { ...process.env };
+	const tmpDirs = [];
+
+	function makeConfigDir({ config, env } = {}) {
+		const dir = mkdtempSync(join(tmpdir(), `piwebaio-${name}-test-`));
+		tmpDirs.push(dir);
+		if (config !== undefined) {
+			writeFileSync(join(dir, "config"), JSON.stringify(config));
+		}
+		if (env !== undefined) {
+			writeFileSync(join(dir, ".env"), env);
+		}
+		setConfigDir(dir);
+		return dir;
+	}
+
+	beforeEach(() => {
+		resetRateLimit();
+		delete process.env[envKey];
+		makeConfigDir({});
+	});
+
+	afterEach(() => {
+		globalThis.fetch = realFetch;
+		process.env = savedEnv;
+		for (const dir of tmpDirs.splice(0)) {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	return { makeConfigDir };
 }

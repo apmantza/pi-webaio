@@ -1,8 +1,5 @@
-import { test, beforeEach, afterEach } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
 import {
 	searchParallel,
@@ -12,61 +9,16 @@ import {
 	isParallelRateLimited,
 	resetParallelRateLimit,
 } from "../src/parallel.ts";
-import { setConfigDir } from "../src/config.ts";
 import { ENGINE_WEIGHTS, buildEngineStatusMap } from "../src/search.ts";
 import { TOOL_METADATA } from "../src/tools/lazy.ts";
+import { isolateApiClient, jsonResponse, mockFetch } from "./helpers.mjs";
 
 // ─── Test scaffolding ───────────────────────────────────────────────
 
-const realFetch = globalThis.fetch;
-const savedEnv = { ...process.env };
-const tmpDirs = [];
-
-function makeConfigDir({ config, env } = {}) {
-	const dir = mkdtempSync(join(tmpdir(), "piwebaio-parallel-test-"));
-	tmpDirs.push(dir);
-	if (config !== undefined) {
-		writeFileSync(join(dir, "config"), JSON.stringify(config));
-	}
-	if (env !== undefined) {
-		writeFileSync(join(dir, ".env"), env);
-	}
-	setConfigDir(dir);
-	return dir;
-}
-
-/** Install a fetch mock; returns the array of recorded calls. */
-function mockFetch(handler) {
-	const calls = [];
-	globalThis.fetch = async (url, init) => {
-		calls.push({ url: String(url), init });
-		return handler(url, init, calls);
-	};
-	return calls;
-}
-
-function jsonResponse(status, body, headers = {}) {
-	return {
-		status,
-		ok: status >= 200 && status < 300,
-		headers: new Headers(headers),
-		json: async () => body,
-		text: async () => JSON.stringify(body),
-	};
-}
-
-beforeEach(() => {
-	resetParallelRateLimit();
-	delete process.env.PARALLEL_API_KEY;
-	makeConfigDir({});
-});
-
-afterEach(() => {
-	globalThis.fetch = realFetch;
-	process.env = savedEnv;
-	for (const dir of tmpDirs.splice(0)) {
-		rmSync(dir, { recursive: true, force: true });
-	}
+const { makeConfigDir } = isolateApiClient({
+	name: "parallel",
+	envKey: "PARALLEL_API_KEY",
+	resetRateLimit: resetParallelRateLimit,
 });
 
 // ─── API key resolution ─────────────────────────────────────────────
