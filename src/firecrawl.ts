@@ -45,14 +45,41 @@ export function resetFirecrawlRateLimit(): void {
 	rateLimitedUntil = 0;
 }
 
-/** Enter the rate-limit cooldown for as long as the 429 body asks. */
+/** Longest cooldown a server hint may ask for. */
+const MAX_COOLDOWN_SECONDS = 24 * 60 * 60;
+
+/** A usable wait in seconds, or undefined when the server's hint is not one. */
+function validRetryAfter(value: unknown): number | undefined {
+	return typeof value === "number" && value > 0
+		? Math.min(value, MAX_COOLDOWN_SECONDS)
+		: undefined;
+}
+
+/** Parse a `Retry-After` header: delta-seconds or an HTTP date. */
+function parseRetryAfterHeader(value: string | null): number | undefined {
+	if (!value) return undefined;
+	const seconds = Number(value);
+	return validRetryAfter(
+		Number.isNaN(seconds)
+			? Math.ceil((Date.parse(value) - Date.now()) / 1000)
+			: seconds,
+	);
+}
+
+/**
+ * Enter the rate-limit cooldown after a 429. The wait comes from the
+ * `Retry-After` header, then a `retry_after_seconds` body field, then the
+ * 10min default: Firecrawl documents neither hint for these endpoints.
+ */
 async function handleRateLimitResponse(res: Response): Promise<void> {
-	let retryAfter = 600;
-	try {
-		const body = (await res.json()) as { retry_after_seconds?: number };
-		if (body.retry_after_seconds) retryAfter = body.retry_after_seconds;
-	} catch {
-		/* ignore parse error */
+	let retryAfter = parseRetryAfterHeader(res.headers.get("retry-after"));
+	if (retryAfter === undefined) {
+		try {
+			const body = (await res.json()) as { retry_after_seconds?: unknown };
+			retryAfter = validRetryAfter(body.retry_after_seconds);
+		} catch {
+			/* ignore parse error */
+		}
 	}
 	recordRateLimit(retryAfter);
 }

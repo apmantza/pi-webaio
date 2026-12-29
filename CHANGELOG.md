@@ -56,7 +56,8 @@ All notable changes to pi-webaio will be documented in this file.
   a cached copy up to 2 days old (its default `maxAge`).
 - **Firecrawl failures now say why.** `aio-websearch` reports the FireCrawl lane as
   `HTTP 410`, rate-limited, cooled down or error instead of "0 results", and
-  `aio-webfetch` appends the reason to `Firecrawl scrape failed`.
+  `aio-webfetch` appends the reason to `Firecrawl scrape failed`. The 429 cooldown
+  honours a `Retry-After` header.
 
 - **Runtime diagnostics no longer leak to the terminal by default.** Unconditional
   `console.error`/`console.warn` writes in `fetch.ts` (`[FETCH] All N attempts failed …`,

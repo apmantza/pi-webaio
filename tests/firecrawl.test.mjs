@@ -170,6 +170,52 @@ test("a 429 search response enters a cooldown and skips the next search", async 
 	assert.equal(isFirecrawlRateLimited(), false);
 });
 
+/** Seconds of cooldown after one 429 with the given hints. */
+async function cooldownAfter429(t, headers, body = {}) {
+	t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+	mockFetch(() => jsonResponse(429, body, headers));
+	await searchFirecrawl("q");
+	let seconds = 0;
+	while (isFirecrawlRateLimited()) {
+		t.mock.timers.tick(1000);
+		seconds += 1;
+	}
+	return seconds;
+}
+
+test("a 429 cooldown honours Retry-After seconds over the body field", async (t) => {
+	const headers = { "Retry-After": "30" };
+	assert.equal(await cooldownAfter429(t, headers, { retry_after_seconds: 300 }), 30);
+});
+
+test("a 429 cooldown honours a Retry-After HTTP date", async (t) => {
+	const headers = { "Retry-After": new Date(1_800_000_045_000).toUTCString() };
+	assert.equal(await cooldownAfter429(t, headers), 45);
+});
+
+test("a 429 cooldown falls back to the body field, then to 10 minutes", async (t) => {
+	await t.test("body field", async (t2) => {
+		assert.equal(await cooldownAfter429(t2, {}, { retry_after_seconds: 90 }), 90);
+	});
+	await t.test("unusable header", async (t2) => {
+		resetFirecrawlRateLimit();
+		assert.equal(await cooldownAfter429(t2, { "Retry-After": "soon" }), 600);
+	});
+});
+
+test("a 429 cooldown ignores malformed hints and caps absurd ones", async (t) => {
+	for (const [headers, body, expected] of [
+		[{}, { retry_after_seconds: "soon" }, 600],
+		[{}, { retry_after_seconds: -5 }, 600],
+		[{ "Retry-After": "1e308" }, {}, 86_400],
+	]) {
+		await t.test(JSON.stringify([headers, body]), async (t2) => {
+			resetFirecrawlRateLimit();
+			assert.equal(await cooldownAfter429(t2, headers, body), expected);
+		});
+	}
+});
+
 test("aio-websearch shows why the FireCrawl lane failed", async () => {
 	mockFetch(() => jsonResponse(410, { success: false, code: "ENDPOINT_REMOVED" }));
 	const { deps } = makeFakes({ cdp: false });
