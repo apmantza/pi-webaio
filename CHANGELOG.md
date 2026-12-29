@@ -33,6 +33,13 @@ All notable changes to pi-webaio will be documented in this file.
   each, up to 5 pages) when `max` > 10, and keeps any items already found if a later page
   fails. Coverage is `full` (grep.app's own index), backend `grep.app-api`.
 
+- **Brave Search API support.** With a key in `~/.piwebaio/config` (`brave.apiKey`),
+  `~/.piwebaio/.env` or the environment (`BRAVE_API_KEY`), the Brave lane of
+  `aio-websearch` calls the Brave Search API instead of reading the public results page.
+  Without a key nothing changes. An API failure is shown (bad key: `Brave: HTTP 422`,
+  no credit: `Brave: rate-limited / quota exhausted`) and is not retried as a scrape.
+  The API is billed per request, so an already exported `BRAVE_API_KEY` starts using it.
+
 - **Config trust-boundary ratchet (`tests/config-trust.test.mjs`).** Pins that provider
   credentials resolve only from `~/.piwebaio/config`, `~/.piwebaio/.env` and the process
   environment — never from repo-local files (`<cwd>/.env`, `<cwd>/.pi/webaio/*`,
