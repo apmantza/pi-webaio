@@ -6,11 +6,9 @@
 // already returned. The user's pi session died this way more than once
 // (#125: "when a timeout happens it raises exception and isn't catching pi
 // agent to crash … extension could reach timeout but not crash agent").
-// Individual lanes are already guarded (probes over the real broker/Google
-// machinery: late-rejecting lanes, late-resolving lanes, broker process
-// death, no-socket deadline, user cancel — all clean, zero unhandled
-// rejections); this guard is the net over every path, including code loaded
-// into the host that pi-webaio does not own.
+//
+// It must only hold back our errors: a pi that hides its own, or another
+// extension's, goes on in a broken state.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { test } from "node:test";
@@ -56,10 +54,13 @@ test("guard keeps the host alive through stray rejection + timer throw and recor
 	const script = `
 		const guard = await import("./src/crash-guard.ts");
 		guard.installCrashGuard();
-		// Shape 1: background lane rejects after its caller detached (issue #125).
-		new Promise((_, reject) => setTimeout(() => reject(new Error("stray timeout rejection")), 10));
-		// Shape 2: synchronous throw inside a timer callback.
-		setTimeout(() => { throw new Error("timer boom"); }, 20);
+		const { runInCallContext, runDetached } = await import("./src/call-context.ts");
+		runInCallContext({}, () => {
+			// Shape 1: background lane rejects after its caller detached (issue #125).
+			new Promise((_, reject) => setTimeout(() => reject(new Error("stray timeout rejection")), 10));
+			// Shape 2: synchronous throw inside a timer callback.
+			runDetached(() => setTimeout(() => { throw new Error("timer boom"); }, 20));
+		});
 		setTimeout(() => {
 			console.log("ALIVE");
 			console.log(JSON.stringify({
@@ -89,7 +90,7 @@ test("guard records are bounded: first 5 keep stacks, the rest collapse into a c
 	// under the runner. The child exercises the same real seam.
 	const script = `
 		const guard = await import("./src/crash-guard.ts");
-		guard.installCrashGuard();
+		guard.installCrashGuard({ ownsProcess: true });
 		guard.installCrashGuard(); // idempotent: no duplicate handlers
 		for (let i = 0; i < 7; i++) {
 			// Deliberately unhandled: only the guard's listener receives these.
@@ -116,4 +117,127 @@ test("guard records are bounded: first 5 keep stacks, the rest collapse into a c
 	// Each record keeps a bounded stack so the first events stay debuggable.
 	assert.ok(payload.records[0].stackLength > 0 && payload.records[0].stackLength <= 2000);
 	assert.match(payload.records[0].stackFirstLine, /stray-0/);
+});
+
+const INSTALL = 'const guard = await import("./src/crash-guard.ts"); guard.installCrashGuard();';
+const ALIVE = 'setTimeout(() => { console.log("ALIVE", guard?.crashGuardRecords().length); process.exit(0); }, 200);';
+const FOREIGN = {
+	rejection: 'Promise.reject(new Error("not ours"));',
+	exception: 'setTimeout(() => { throw new Error("not ours"); }, 5);',
+};
+
+for (const [kind, raise] of Object.entries(FOREIGN)) {
+	test(`a foreign ${kind} ends the process as it does without the guard`, async () => {
+		const [without, guarded] = await Promise.all([
+			spawnNode(`let guard; ${ALIVE} ${raise}`),
+			spawnNode(`${INSTALL} ${ALIVE} ${raise}`),
+		]);
+		assert.equal(without.code, 1);
+		assert.equal(guarded.code, 1);
+		assert.equal(guarded.stdout, "");
+		assert.match(guarded.stderr, /Error: not ours/);
+		assert.doesNotMatch(guarded.stderr, /crash-guard\]/);
+	});
+
+	test(`a foreign ${kind} is left to the host's own handler`, async () => {
+		const { code, stdout } = await spawnNode(
+			`${INSTALL} for (const e of ["unhandledRejection", "uncaughtException"]) process.on(e, (err) => console.log("host saw", e, err.message)); ${ALIVE} ${raise}`,
+		);
+		assert.equal(code, 0);
+		assert.equal(stdout, `host saw ${kind === "rejection" ? "unhandledRejection" : "uncaughtException"} not ours\nALIVE 0\n`);
+	});
+}
+
+test("the MCP server's own process survives any stray error", async () => {
+	const { code, stdout, stderr } = await spawnNode(
+		`await import("./src/mcp-server.ts"); setTimeout(() => { console.log("ALIVE"); process.exit(0); }, 50); ${FOREIGN.rejection} ${FOREIGN.exception}`,
+	);
+	assert.equal(code, 0, stderr);
+	assert.equal(stdout, "ALIVE\n");
+});
+
+test("an error with our code in its stack is ours outside a call too", async () => {
+	const { code, stdout } = await spawnNode(
+		`${INSTALL} const { requireChromeAllowed, runInCallContext } = await import("./src/call-context.ts"); let error; try { runInCallContext({ policy: { chrome: false } }, requireChromeAllowed); } catch (err) { error = err; } ${ALIVE} Promise.reject(error);`,
+	);
+	assert.equal(code, 0);
+	assert.equal(stdout, "ALIVE 1\n");
+});
+
+// Recurrence: a second copy of the package left every foreign error to the first,
+// and the first to the second.
+test("two copies of the package share one guard", async () => {
+	const COPY = `const { mkdtempSync, cpSync, rmSync, symlinkSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { pathToFileURL } = await import("node:url");
+		const dir = mkdtempSync(tmpdir() + "/webaio copy-"); process.on("exit", () => rmSync(dir, { recursive: true }));
+		for (const f of ["src/crash-guard.ts", "src/call-context.ts", "src/debug.ts", "src/content-hash.ts", "package.json"]) cpSync(f, dir + "/" + f);
+		const second = await import(pathToFileURL(dir + "/src/crash-guard.ts").href); second.installCrashGuard();`;
+	const foreign = await spawnNode(`${INSTALL} ${COPY} ${ALIVE} ${FOREIGN.rejection}`);
+	assert.equal(foreign.code, 1);
+	assert.match(foreign.stderr, /Error: not ours/);
+	const own = await spawnNode(
+		`${INSTALL} ${COPY} const { runInCallContext } = await import(pathToFileURL(dir + "/src/call-context.ts").href); ${ALIVE} runInCallContext({}, () => { ${FOREIGN.rejection} });`,
+	);
+	assert.equal(own.code, 0, own.stderr);
+	assert.equal(own.stdout, "ALIVE 1\n");
+	// Outside a call the copy knows its own code by path, also with a space in it.
+	const raised = await spawnNode(
+		`${INSTALL} ${COPY} const { hashContent } = await import(pathToFileURL(dir + "/src/content-hash.ts").href); ${ALIVE} (async () => hashContent(1))();`,
+	);
+	assert.equal(raised.code, 0, raised.stderr);
+});
+
+test("only the code that raised an error makes it ours", async () => {
+	const { code, stderr } = await spawnNode(
+		`${INSTALL} ${ALIVE} Promise.reject(new Error("cannot parse " + process.cwd() + "/src/fetch.ts"));`,
+	);
+	assert.equal(code, 1);
+	assert.doesNotMatch(stderr, /crash-guard\]/);
+});
+
+test("an error Node or the language raised for our code is ours", async () => {
+	const { code, stdout, stderr } = await spawnNode(
+		`${INSTALL} const { hashContent } = await import("./src/content-hash.ts"); ${ALIVE} (async () => hashContent(1))();`,
+	);
+	assert.equal(code, 0, stderr);
+	assert.equal(stdout, "ALIVE 1\n");
+	assert.match(stderr, /must be of type string/);
+	const language = await spawnNode(
+		`${INSTALL} const { extractWikipedia } = await import("./src/verticals/wikipedia.ts"); ${ALIVE} (async () => extractWikipedia("https://en.wikipedia.org/wiki/%E0%A4"))();`,
+	);
+	assert.equal(language.code, 0, language.stderr);
+	assert.match(language.stderr, /URI malformed/);
+});
+
+test("an error with a stack that is no text is left to the host", async () => {
+	const { code, stdout } = await spawnNode(
+		`${INSTALL} process.on("unhandledRejection", () => console.log("host handled")); ${ALIVE} Promise.reject(Object.assign(new Error("odd"), { stack: 42 }));`,
+	);
+	assert.equal(code, 0);
+	assert.match(stdout, /^host handled\n/);
+});
+
+test("the pi extension installs the guard", async () => {
+	const { code, stdout, stderr } = await spawnNode(
+		`await import("./index.ts"); const guard = await import("./src/crash-guard.ts"); const { runInCallContext } = await import("./src/call-context.ts"); ${ALIVE} runInCallContext({}, () => { ${FOREIGN.rejection} });`,
+	);
+	assert.equal(code, 0, stderr);
+	assert.equal(stdout, "ALIVE 1\n");
+});
+
+for (const [when, start] of Object.entries({
+	later: `setTimeout(() => { throw new Error("pi's renderer broke"); }, 1);`,
+	"at once": `void (async () => { throw new Error("pi's renderer broke"); })();`,
+})) test(`work pi starts on a progress update is not ours when it fails ${when}`, async () => {
+	const { code, stderr } = await spawnNode(
+		`const { default: register } = await import("./index.ts"); const guard = await import("./src/crash-guard.ts");
+		const tools = {};
+		register({ registerTool: (tool) => { tools[tool.name] = tool; }, on() {} });
+		const onUpdate = () => { ${start} };
+		await tools["aio-webresult"].execute("0", { id: "none" }); // no callback is fine too
+		await tools["aio-webresearch"].execute("1", { query: "x", writeBundle: false }, undefined, onUpdate).catch(() => {});
+		${ALIVE}`,
+	);
+	assert.equal(code, 1);
+	assert.match(stderr, /pi's renderer broke/);
+	assert.doesNotMatch(stderr, /crash-guard\]/);
 });

@@ -1,35 +1,27 @@
 /**
- * Last-resort process crash guard (issue #125 — "pi agent shouldn't crash in
- * timeout").
+ * Keeps an error of ours that nobody caught from ending the host (issue #125).
  *
- * Why this exists: Node's default unhandled-rejection mode terminates the
- * whole host process when any promise rejects without a handler, and any
- * throw inside a timer or event listener is fatal the same way. pi-webaio
- * runs dozens of background lanes (Google/Reddit CDP, broker, prefetch,
- * browser pool) whose promises can settle long after the tool call that
- * spawned them has returned. Every known lane is individually guarded —
- * probes over the real broker machinery (late-rejecting lanes,
- * late-resolving lanes, broker process death, no-socket deadline, user
- * cancel) all report zero unhandled rejections — but the guarantee the issue
- * asks for ("extension could reach timeout but not crash agent. it should
- * only stop trying") needs a net over every path, including code loaded into
- * the host process that this extension does not own.
+ * Node ends the process when a promise rejects without a handler or a timer
+ * throws. Our searches, browsers and prefetches can settle after the tool call
+ * that started them has returned, and pi must survive that.
  *
- * Contract:
- *   - installCrashGuard() is idempotent; handlers never rethrow and never
- *     exit. The host decides its own lifecycle; the guard only records.
- *   - Bounded observability: the first MAX_RECORDS events keep message +
- *     capped stack; anything further collapses into a suppressed counter.
- *     Records are mirrored to debug("crash-guard", …), and the FIRST record
- *     of a session also writes one stderr line even without PI_WEBAIO_DEBUG
- *     so a silent survival is still reportable — issue #125 arrived with no
- *     evidence at all, which is why it could not be attributed.
- *   - One record per event kind per session is not the model here: each
- *     distinct failure event is bounded-counted, matching the principle that
- *     repeated degradations go through a counted record, never an unbounded
- *     one.
+ * An error is ours when it was raised by work a tool call started, or directly
+ * by our code. pi's own errors, and those of other extensions, are left alone:
+ * they end the process as they would without us. Hiding them would keep a broken
+ * pi running.
+ *
+ * Limits: interactive pi has an exception handler that exits before ours is
+ * asked, so there we only hold back rejections. Our rethrow ends the process
+ * also under `--unhandled-rejections=warn` and `none`, and after a host's
+ * `once` listener, which Node has removed by the time we look. An installed
+ * version of ours up to 1.2.0 still holds back every error.
+ *
+ * The first MAX_RECORDS errors are kept, later ones only counted. The first also
+ * writes a line to stderr, so that it can be reported.
  */
+import { insideCall } from "./call-context.ts";
 import { debug } from "./debug.ts";
+import { fileURLToPath } from "node:url";
 
 export type CrashGuardKind = "unhandledRejection" | "uncaughtException";
 
@@ -49,13 +41,11 @@ const MAX_STACK_CHARS = 2000;
 interface CrashGuardState {
 	records: CrashRecord[];
 	suppressed: number;
-	installed: boolean;
 }
 
 const state: CrashGuardState = {
 	records: [],
 	suppressed: 0,
-	installed: false,
 };
 
 function describe(error: unknown): { message: string; stack?: string } {
@@ -79,7 +69,7 @@ function record(kind: CrashGuardKind, error: unknown): void {
 			if (state.records.length === 1) {
 				try {
 					process.stderr.write(
-						`[pi-webaio:crash-guard] suppressed a fatal process error (${kind}): ${message} — host stays alive; set PI_WEBAIO_DEBUG=1 to trace\n`,
+						`[pi-webaio:crash-guard] suppressed a fatal process error (${kind}): ${message} — the process goes on; set PI_WEBAIO_DEBUG=1 to trace\n`,
 					);
 				} catch {
 					// stderr may be closed or redirected; survival matters more.
@@ -94,24 +84,69 @@ function record(kind: CrashGuardKind, error: unknown): void {
 	}
 }
 
+const OUR_CODE = new URL(".", import.meta.url).href;
+const OUR_PATHS = [OUR_CODE, fileURLToPath(OUR_CODE)];
+/** A stack frame of Node (`node:fs`) or of the language (`JSON.parse`). */
+const BUILT_IN = /node:|<anonymous>\)$/;
+
+function isOurs(error: unknown): boolean {
+	if (insideCall()) return true;
+	if (!(error instanceof Error) || typeof error.stack !== "string") return false;
+	// The code that raised it. Ours further down only called that code, as with
+	// pi's progress callback; and the message may quote any path.
+	const raisedAt = error.stack
+		.split("\n")
+		.find((line) => line.startsWith("    at ") && !BUILT_IN.test(line));
+	return OUR_PATHS.some((path) => raisedAt?.includes(path));
+}
+
 /**
- * Install the process-level guard. Idempotent — safe to call from every host
- * entry (pi extension, MCP server). Never throws.
+ * One guard serves the process: pi can load this module twice (a global and a
+ * project install), and two guards would each leave a foreign error to the other.
+ * Each copy adds its own test, because each knows only its own calls.
  */
-export function installCrashGuard(): void {
-	if (state.installed) return;
-	state.installed = true;
-	try {
-		process.on("unhandledRejection", (reason: unknown) => {
-			record("unhandledRejection", reason);
-		});
-		process.on("uncaughtException", (error: Error) => {
-			record("uncaughtException", error);
-		});
-	} catch {
-		// A host that forbids process listeners must still load the extension.
-		state.installed = false;
+const SHARED = Symbol.for("pi-webaio.crash-guard");
+type Shared = typeof globalThis & {
+	[SHARED]?: Set<(error: unknown) => boolean>;
+};
+
+/**
+ * Install the guard; a second call does nothing. A program that is all ours,
+ * like the MCP server, sets `ownsProcess` to survive every error.
+ */
+export function installCrashGuard({ ownsProcess = false } = {}): void {
+	const isOwn = ownsProcess ? () => true : isOurs;
+	const shared = (globalThis as Shared)[SHARED];
+	if (shared) {
+		shared.add(isOwn);
+		return;
 	}
+	const tests = new Set([isOwn]);
+	(globalThis as Shared)[SHARED] = tests;
+	const isHeldBack = (error: unknown) => [...tests].some((test) => test(error));
+
+	// Node does nothing by itself once there is a listener. If we are the only
+	// one, do for a foreign error what Node would have done without us.
+	const onRejection = (reason: unknown): void => {
+		if (isHeldBack(reason)) {
+			record("unhandledRejection", reason);
+		} else if (process.listenerCount("unhandledRejection") === 1) {
+			throw reason;
+		}
+	};
+	const onException = (error: unknown): void => {
+		if (isHeldBack(error)) {
+			record("uncaughtException", error);
+		} else if (process.listenerCount("uncaughtException") === 1) {
+			// Throwing here would exit with another code and message.
+			process.off("uncaughtException", onException);
+			process.nextTick(() => {
+				throw error;
+			});
+		}
+	};
+	process.on("unhandledRejection", onRejection);
+	process.on("uncaughtException", onException);
 }
 
 /** Snapshot of the records captured so far (bounded; test/diagnostic seam). */

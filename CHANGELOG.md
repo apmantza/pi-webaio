@@ -98,6 +98,9 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Fixed
 
+- **The crash guard only holds back our own errors.** It kept pi running after any uncaught error, also one of pi or of
+  another extension, which could leave a broken pi going. Those errors now end the process as they do without pi-webaio.
+  The MCP server, whose process is ours alone, still survives every error.
 - **`aio-webfetch` answers an unchanged page properly.** When the server confirmed that an expired cached copy was
   current, the reply said "saved to undefined" and ignored `format`, `start_index`, `max_length`, `interactive`, `out`,
   `bypass` and the provider options. Calls with one of these now fetch the page.
