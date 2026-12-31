@@ -283,7 +283,7 @@ async function extractPaginatedResults(tab, query, maxResults) {
 		if (deadlineAt - Date.now() < GOOGLE_PAGE_BUDGET_FLOOR_MS) break;
 		const pageUrl = `https://www.google.com/search?q=${encodeURIComponent(
 			query,
-		)}&num=${maxResults}&start=${start}`;
+		)}&hl=en&num=${maxResults}&start=${start}`;
 		let pageResults;
 		try {
 			await cdp(["nav", tab, pageUrl], 15000);
@@ -366,7 +366,7 @@ async function main() {
 					[
 						"nav",
 						tab,
-						`https://www.google.com/search?q=${encodeURIComponent(query)}`,
+						`https://www.google.com/search?q=${encodeURIComponent(query)}&hl=en`,
 					],
 					8000,
 				);
@@ -382,7 +382,7 @@ async function main() {
 					);
 					if (directResults.length > 0) {
 						const finalUrl = await cdp(["eval", tab, "document.location.href"]).catch(
-							() => `https://www.google.com/search?q=${encodeURIComponent(query)}`,
+							() => `https://www.google.com/search?q=${encodeURIComponent(query)}&hl=en`,
 						);
 						markPhase("resultsLoad");
 						markPhase("extraction");
@@ -483,7 +483,7 @@ async function main() {
 		if (count === 0 || results.length === 0)
 			throw new Error("No search results found on page");
 		const finalUrl = await cdp(["eval", tab, "document.location.href"]).catch(
-			() => `https://www.google.com/search?q=${encodeURIComponent(query)}`,
+			() => `https://www.google.com/search?q=${encodeURIComponent(query)}&hl=en`,
 		);
 		markPhase("extraction");
 

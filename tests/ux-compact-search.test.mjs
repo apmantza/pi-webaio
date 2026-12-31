@@ -78,17 +78,17 @@ test("compact: sourceType falls back to classification when absent", () => {
 	assert.ok(!out.includes("undefined"));
 });
 
-test("default mode (no compact) is unchanged: snippets + tags present", () => {
+test("default mode (no compact): snippets + tags present", () => {
 	const out = renderSearchResults(RESULTS);
 	const lines = out.split("\n");
 
 	// Three lines per result: title line, URL line, snippet line.
 	assert.strictEqual(lines.length, RESULTS.length * 3);
 
-	// Title line keeps the historical bold + multi-source tag format.
+	// The site is not repeated beside an address that already shows it.
 	assert.strictEqual(
 		lines[0],
-		"1. **Playwright Docs** *(playwright.dev)* — ddg+brave",
+		"1. **Playwright Docs** — ddg+brave",
 	);
 	// URL and snippet are indented on their own lines.
 	assert.strictEqual(lines[1], `   ${RESULTS[0].url}`);

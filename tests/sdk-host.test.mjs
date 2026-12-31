@@ -173,6 +173,22 @@ test("a page comes back as typed fields with its whole text", async () => {
 	assert.match(text, /Fetched/);
 });
 
+// Recurrence prevented: three search links were all saved to google.com/goto.md, each over the last.
+test("pages that differ only in their query are saved to different files", async () => {
+	const files = [];
+	for (const id of [1, 2]) {
+		PAGES[`${SITE}/item?id=${id}`] = `# Item ${id}\n\nThis is the text of item ${id}, long enough to be a page.`;
+		const { text } = await call(
+			"aio-webfetch",
+			{ url: `${SITE}/item?id=${id}`, parallel: true },
+			{ providers: hostTransport() },
+		);
+		files.push(/saved to (\S+\.md)/.exec(text)[1]);
+	}
+	assert.match(readFileSync(files[0], "utf8"), /text of item 1/);
+	assert.match(readFileSync(files[1], "utf8"), /text of item 2/);
+});
+
 test("a caller that asks for less text gets less text", async () => {
 	PAGES[`${SITE}/long`] = `# Long\n\n${"A sentence about levers. ".repeat(400)}`;
 	const providers = hostTransport();
@@ -691,4 +707,23 @@ test("a pull names the page it could not save", async () => {
 	const { result } = await callTool("aio-webpull", params);
 	assert.equal(result.failed, 1);
 	assert.match(result.errors[0].message, /EISDIR/);
+});
+
+// Recurrence prevented: a pull whose site did not answer said "HTTP unknown", with no code to act on.
+test("a pull says when the site cannot be reached", async () => {
+	// A login page elsewhere counts as no answer, and unlike a refused connection is not retried for 30 s.
+	network = async () => ({
+		url: "https://accounts.google.com/login",
+		status: 200,
+		ok: true,
+		headers: new Headers({ "content-type": "text/html" }),
+		body: null,
+		text: async () => "<p>Sign in</p>",
+		arrayBuffer: async () => new ArrayBuffer(0),
+	});
+	const { result, text } = await call("aio-webpull", { url: SITE, out: "unreachable", mode: "fast" });
+	assert.equal(result.ok, false);
+	assert.equal(result.error.code, "connect_error");
+	assert.equal(result.error.retryable, true);
+	assert.match(text, /Could not reach https:\/\/93\.184\.216\.34/);
 });

@@ -9,7 +9,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { buildResultBuckets, canonicalizeUrl, dropGoogleRedirectDuplicates, isGoogleRedirectUrl } from "../src/search.ts";
+import {
+	buildResultBuckets,
+	canonicalizeUrl,
+	domainFromGoogleCite,
+	dropGoogleRedirectDuplicates,
+	isGoogleRedirectUrl,
+	scoreAndRankResults,
+	tidySnippet,
+	withoutTracking,
+} from "../src/search.ts";
 
 test("canonicalizeUrl strips tracking params, fragments, host case, default port, trailing slash", () => {
 	const variants = [
@@ -140,4 +149,38 @@ test("buildResultBuckets merges tracking-param variants into one bucket, keeping
 		guideBucket.map((e) => e.result.url).sort(),
 		["https://example.com/guide", "https://example.com/guide?utm_source=x"],
 	);
+});
+
+// Recurrence prevented: results showed the merge key, which has no `www.`; some sites answer only with it.
+test("a ranked result keeps its own address, minus tracking parameters", () => {
+	const url = (u) => {
+		const hit = { title: "a", url: u, snippet: "s", domain: "example.com" };
+		return scoreAndRankResults(buildResultBuckets([hit], "ddg"))[0].result.url;
+	};
+	assert.equal(url("https://www.example.com/Guide/?b=2&a=1#part"), "https://www.example.com/Guide/?b=2&a=1#part");
+	assert.equal(url("https://www.example.com/g/?id=7&srsltid=AfmB&utm_source=x"), "https://www.example.com/g/?id=7");
+});
+
+// Recurrence prevented: a cite of "10 comments" was shown as the site 0.0.0.10.
+test("domainFromGoogleCite: only a real host name is a domain", () => {
+	assert.equal(domainFromGoogleCite("10 comments · 3 years ago"), undefined);
+	assert.equal(domainFromGoogleCite("https://www.sqlite.org › wal"), "www.sqlite.org");
+});
+
+// Recurrence prevented: snippets of 1,000+ characters, with line breaks and a trailing "Read more".
+test("tidySnippet: one line, no link text, cut at a word", () => {
+	assert.equal(tidySnippet("WAL mode\n  is fast... Read more"), "WAL mode is fast…");
+	assert.equal(tidySnippet("Read more"), "");
+	assert.equal(tidySnippet(undefined), "");
+	assert.equal(tidySnippet(`维基百科 ${"字".repeat(400)}`).length, 301, "text without spaces keeps its length");
+	const long = tidySnippet("lever ".repeat(200));
+	assert.ok(long.length <= 301 && long.endsWith("lever…"), long);
+});
+
+test("withoutTracking: the rest of the address stays exactly as it was", () => {
+	assert.equal(
+		withoutTracking("https://example.com/?q=a%20b&flag&utm_source=z#top"),
+		"https://example.com/?q=a%20b&flag#top",
+	);
+	assert.equal(withoutTracking("https://example.com/?utm_source=z"), "https://example.com/");
 });

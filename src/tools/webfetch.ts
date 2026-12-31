@@ -70,6 +70,7 @@ import {
 	refreshEntryOnNotModified,
 } from "../http-validators.ts";
 import { diffContent } from "../content-diff.ts";
+import { contentHashShort } from "../content-hash.ts";
 import { estimateTokens } from "../token-count.ts";
 import type { ScrapeMode } from "../types.ts";
 import {
@@ -1426,7 +1427,10 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 							} else {
 								const name =
 									url.pathname.replace(/^\//, "").replace(/\//g, "-") || "index";
-								outFile = join(BASE_TEMP, url.hostname, `${name}.md`);
+								// Pages that differ only in the query (`item?id=1`) are
+								// different pages and must not overwrite each other.
+								const query = url.search ? `-${contentHashShort(url.search)}` : "";
+								outFile = join(BASE_TEMP, url.hostname, `${name}${query}.md`);
 							}
 
 							const mode = (params.mode as ScrapeMode) ?? "auto";

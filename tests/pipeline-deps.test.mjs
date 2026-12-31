@@ -114,6 +114,49 @@ test("injected smartFetch output drives bot-block detection (offline)", async ()
 	assert.deepEqual(jinaCalls, ["https://93.184.216.34/blocked-page"]);
 });
 
+// Recurrence prevented: Google's check page, in the reader's language, was returned as the page itself.
+test("a Google result link that stays on Google is a refusal, not a page", async () => {
+	const link = "https://www.google.com/goto?url=CAESa";
+	const page = (url) =>
+		pullPageEnhanced(link, { mode: "fast" }, 0, {
+			smartFetch: async () =>
+				fakeResponse(
+					`<html><head><title>Google</title></head><body><p>${"Επαλήθευση του αιτήματός σας σε εξέλιξη. ".repeat(20)}</p></body></html>`,
+					url,
+				),
+			fetchBuffer: fakeFetchBuffer("<html></html>"),
+			fetchWithPlaywright: async () => null,
+		});
+	const refused = await page(link);
+	assert.equal(refused.ok, false, refused.content);
+	assert.equal(refused.errorInfo.code, "blocked");
+	assert.match(refused.error, /Search for the page's title/);
+	assert.equal((await page("https://93.184.216.34/real")).ok, true, "a link that opened is a page");
+});
+
+// Recurrence prevented: a browser's page was judged by the link it started from, so a check page
+// passed as content in browser mode and an opened article was refused.
+test("a Google link rendered by a browser is judged by where it ended", async () => {
+	const link = "https://www.google.com/goto?url=CAESa";
+	const render = (ended) =>
+		pullPageEnhanced(link, { mode: "browser" }, 0, {
+			smartFetch: async () => assert.fail("not used in browser mode"),
+			fetchBuffer: fakeFetchBuffer("<html></html>"),
+			fetchWithPlaywright: async (_url, _pool, _session, _key, out) => {
+				if (ended) out.url = ended;
+				return `<html><head><title>Levers</title></head><body><p>${"Long levers lift heavy loads. ".repeat(20)}</p></body></html>`;
+			},
+		});
+	for (const ended of [undefined, link, "https://www.google.com/sorry/index?continue=x"]) {
+		const refused = await render(ended);
+		assert.equal(refused.ok, false, String(ended));
+		assert.equal(refused.errorInfo.code, "blocked");
+	}
+	const opened = await render("https://93.184.216.34/levers");
+	assert.equal(opened.ok, true, opened.error);
+	assert.equal(opened.url, "https://93.184.216.34/levers");
+});
+
 test("secret-scan short-circuits before any injected network is touched", async () => {
 	const calls = [];
 	const deps = {

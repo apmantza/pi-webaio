@@ -56,7 +56,7 @@ test("PI_TIMING emits a structured startup record without loading tool modules",
 		"const started = performance.now();",
 		"const mod = await import('./index.ts');",
 		"const tools = [];",
-		"mod.default({registerTool(tool) { tools.push(tool); }});",
+		"mod.default({registerTool(tool) { tools.push(tool); }, on() {}});",
 		"console.log(JSON.stringify({elapsedMs: Math.round(performance.now() - started), count: tools.length}));",
 	].join(" ");
 

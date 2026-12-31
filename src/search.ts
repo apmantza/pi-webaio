@@ -2,6 +2,7 @@
 // Extracted from index.ts. Multi-engine search (DDG, Brave, Yahoo, Bing)
 // with engine health tracking, caching, dedup and cross-engine scoring.
 
+import { isGoogleRedirectUrl } from "./client-redirect.ts";
 import { parseHTML } from "linkedom";
 import {
 	callAborted,
@@ -235,7 +236,8 @@ export function domainFromGoogleCite(
 	for (const candidate of [token, `https://${token}`]) {
 		try {
 			const host = new URL(candidate).hostname.toLowerCase();
-			if (host && host.includes(".")) return host;
+			// A cite can also be "10 comments", which parses as the address 0.0.0.10.
+			if (/\.(?:[a-z]{2,}|xn--[a-z0-9-]+)$/.test(host)) return host;
 		} catch {
 			/* try next candidate */
 		}
@@ -870,7 +872,14 @@ export function scoreAndRankResults(
 		const score =
 			weightSum + consensusBonus + typeBonus + preferredBonus + gogglesBonus;
 
-		const result: SearchResult = { ...best, url, sources, sourceType };
+		// `best.url`, not the key: the key drops `www.`, and some sites have no
+		// address without it.
+		const result: SearchResult = {
+			...best,
+			url: withoutTracking(best.url),
+			sources,
+			sourceType,
+		};
 		if (goggles && gogglesResult) {
 			result.goggles = {
 				profile: goggles.name,
@@ -991,7 +1000,30 @@ const TRACKING_PARAM_NAMES = new Set([
 	"wbraid",
 	"gbraid",
 	"yclid",
+	"srsltid",
 ]);
+
+function isTrackingParam(name: string): boolean {
+	const key = name.toLowerCase();
+	return (
+		TRACKING_PARAM_NAMES.has(key) ||
+		TRACKING_PARAM_PREFIXES.some((p) => key.startsWith(p))
+	);
+}
+
+/** The address without its tracking parameters; otherwise exactly as given. */
+export function withoutTracking(url: string): string {
+	try {
+		const u = new URL(url);
+		const params = u.search.slice(1).split("&");
+		const kept = params.filter((p) => !isTrackingParam(p.split("=", 1)[0]!));
+		if (kept.length === params.length) return url;
+		u.search = kept.join("&");
+		return u.href;
+	} catch {
+		return url;
+	}
+}
 
 export function canonicalizeUrl(url: string): string {
 	const trimmed = url.trim();
@@ -1006,8 +1038,7 @@ export function canonicalizeUrl(url: string): string {
 	// Drop tracking params, then sort the rest so order is irrelevant.
 	const params = [...u.searchParams.entries()].filter(
 		([name]) =>
-			!TRACKING_PARAM_NAMES.has(name.toLowerCase()) &&
-			!TRACKING_PARAM_PREFIXES.some((p) => name.toLowerCase().startsWith(p)),
+			!isTrackingParam(name),
 	);
 	params.sort(([a], [b]) => {
 		if (a === b) return 0;
@@ -1023,8 +1054,8 @@ export function canonicalizeUrl(url: string): string {
 	// most common way two engines disagree on the same URL — so it must share a
 	// bucket or cross-engine corroboration is diluted (issue #165 F1). Only the
 	// literal leading `www.` label collapses: docs.example.com and
-	// example.com stay separate buckets. This is a KEY change only; display and
-	// fetch always use the original URL.
+	// example.com stay separate buckets. This is a KEY change only; results
+	// keep their own spelling (see withoutTracking).
 	const host = stripWww(u.hostname.toLowerCase());
 	return `${u.protocol}//${host}${path}${search}`;
 }
@@ -1050,17 +1081,7 @@ export function canonicalizeUrl(url: string): string {
 // a whole-word prefix of the other. Never rewrites the survivor, never
 // merges distinct pages on different domains.
 
-/** True when `url` is a Google SERP redirect wrapper (`/goto?` or `/url?`). */
-export function isGoogleRedirectUrl(url: string): boolean {
-	try {
-		const u = new URL(url);
-		const host = u.hostname.toLowerCase();
-		if (host !== "google.com" && !host.endsWith(".google.com")) return false;
-		return u.pathname === "/goto" || u.pathname === "/url";
-	} catch {
-		return false;
-	}
-}
+export { isGoogleRedirectUrl };
 
 /** Lowercase, punctuation-free title used only for duplicate matching. */
 function normalizeTitleForDedup(title: string | undefined): string {
@@ -1253,7 +1274,11 @@ export function describeEngineStatus(status: EngineStatus): string {
  * `googleStatus` note style so a down/rate-limited/empty engine stays visible
  * instead of vanishing from the result header (P2).
  */
-export function engineStatusNotes(engineStatus: EngineStatusMap): string[] {
+export function engineStatusNotes(
+	engineStatus: EngineStatusMap,
+	/** What an engine itself said went wrong, shown instead of "network error". */
+	errors: Partial<Record<keyof EngineStatusMap, string>> = {},
+): string[] {
 	const notes: string[] = [];
 	for (const id of ENGINE_IDS) {
 		const entry = engineStatus[id];
@@ -1263,7 +1288,8 @@ export function engineStatusNotes(engineStatus: EngineStatusMap): string[] {
 		const reason =
 			entry.status === "timeout" && entry.latencyMs > 0
 				? `timed out after ${formatEngineLatency(entry.latencyMs)}`
-				: describeEngineStatus(entry.status);
+				: ((entry.status === "error" && errors[id]) ||
+					describeEngineStatus(entry.status));
 		notes.push(`_(${ENGINE_DISPLAY_NAMES[id]}: ${reason})_`);
 	}
 	return notes;
@@ -1275,12 +1301,24 @@ export function engineStatusNotes(engineStatus: EngineStatusMap): string[] {
 // numbered result list so compact vs default output can be asserted
 // without touching the network or the TUI.
 
+const MAX_SNIPPET_CHARS = 300;
+
+/** One line, without the engine's "Read more" link text, cut at a word. */
+export function tidySnippet(snippet: string | undefined): string {
+	const text = (snippet ?? "")
+		.replace(/\s+/g, " ")
+		.replace(/(?:\s*(?:\.\.\.|…))?\s*Read more$/i, "…")
+		.trim();
+	if (text.length <= MAX_SNIPPET_CHARS) return text === "…" ? "" : text;
+	// Text without spaces (Chinese, a long address) is cut where the limit falls.
+	return `${text.slice(0, MAX_SNIPPET_CHARS).replace(/\s+\S{0,40}$/, "")}…`;
+}
+
 /**
  * Render the numbered result list portion of a search response (UX3).
  *
- * Default (`compact` false/omitted) preserves the historical three-line
- * format — bold title + domain/source tags, then URL, then snippet — so
- * existing consumers see byte-for-byte identical output.
+ * Default (`compact` false/omitted): bold title with its engines when several
+ * agree, then the URL, then the snippet if there is one.
  *
  * Compact mode renders ONE line per result with just title + URL +
  * sourceType and no snippet body, for agents that are only scouting URLs
@@ -1300,10 +1338,12 @@ export function renderSearchResults(
 					classifySourceType(r.domain || extractDomain(r.url) || "", r.title, r.url);
 				return `${i + 1}. **${r.title}** — ${r.url} [${sourceType}]`;
 			}
-			const domainTag = r.domain ? ` *(${r.domain})*` : "";
+			// Only an opaque Google link needs its site named; other links show it.
+			const domainTag =
+				r.domain && isGoogleRedirectUrl(r.url) ? ` *(${r.domain})*` : "";
 			const srcTag =
 				r.sources && r.sources.length > 1 ? ` — ${r.sources.join("+")}` : "";
-			return `${i + 1}. **${r.title}**${domainTag}${srcTag}\n   ${r.url}\n   ${r.snippet}`;
+			return `${i + 1}. **${r.title}**${domainTag}${srcTag}\n   ${r.url}${r.snippet ? `\n   ${r.snippet}` : ""}`;
 		})
 		.join("\n");
 }

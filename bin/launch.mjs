@@ -345,7 +345,8 @@ export function isRunning() {
 	// is skipped there (pid-file semantics unchanged).
 	const cmdline = cmdlineOf(pid);
 	if (cmdline !== null && !cmdline.includes(PROFILE_DIR)) {
-		killProcess(pid);
+		// The system may have given the pid to an unrelated program since.
+		if (cmdline.includes("--remote-debugging-port=")) killProcess(pid);
 		try {
 			unlinkSync(PID_FILE);
 		} catch {}
@@ -443,7 +444,8 @@ export function releaseLaunchLock() {
 	} catch {}
 }
 
-function getPortPid(port) {
+/** The process LISTENING on the port. Its clients have the port open too: killing "the pid on 9222" once ended our own MCP server. */
+export function getPortPid(port) {
 	try {
 		const os = platform();
 		// Numeric validation: port flows into shell-less arg arrays and regexes
@@ -462,7 +464,7 @@ function getPortPid(port) {
 		// hostile port value cannot reach a shell (CWE-78). The port is
 		// already validated as a plain integer above.
 		try {
-			const lsofOut = execFileSync("lsof", ["-i", `:${port}`, "-t"], {
+			const lsofOut = execFileSync("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"], {
 				encoding: "utf8",
 			}).trim();
 			if (lsofOut) return Number.parseInt(lsofOut.split("\n")[0], 10) || null;
@@ -471,7 +473,7 @@ function getPortPid(port) {
 		}
 		const ssOut = execFileSync("ss", ["-tlnp"], { encoding: "utf8" })
 			.split("\n")
-			.find((line) => line.includes(`:${port}`));
+			.find((line) => line.includes(`:${port} `));
 		const match = ssOut?.match(/pid=(\d+)/);
 		return match ? Number.parseInt(match[1], 10) : null;
 	} catch {
@@ -496,8 +498,16 @@ function killProcess(pid) {
 	}
 }
 
+/** The pid of a debugging Chrome that holds the port; any other program there is not ours to stop. */
+export function ghostChromePid(port) {
+	const pid = getPortPid(port);
+	const isChrome =
+		pid && cmdlineOf(pid)?.includes(`--remote-debugging-port=${port}`);
+	return isChrome ? pid : null;
+}
+
 function cleanupGhostChrome() {
-	const portPid = getPortPid(PORT);
+	const portPid = ghostChromePid(PORT);
 	if (!portPid) return;
 
 	const trackedPid = isRunning();
@@ -561,7 +571,7 @@ async function main() {
 	const arg = process.argv[2];
 
 	if (arg === "--kill") {
-		const pid = isRunning() || getPortPid(PORT);
+		const pid = isRunning() || ghostChromePid(PORT);
 		if (pid) {
 			const ok = killProcess(pid);
 			console.log(

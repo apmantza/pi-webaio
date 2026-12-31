@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { brokerPaths } from "../bin/google-cdp-broker.mjs";
+import { closeBrowsers, endBrowsers } from "../src/browser-lifetime.ts";
 import {
 	aiSummaryAvailable,
 	cdpAvailable,
@@ -182,6 +183,7 @@ test("Google broker branch is the default and legacy is the opt-out", async () =
 			"broker-default",
 			{},
 			{
+				ensureChrome: async () => ({ running: true, ready: true }), // else a real Chrome starts
 				legacySearch: async (query) => {
 					legacyCalls++;
 					return output(query);
@@ -214,6 +216,7 @@ test("Google broker branch is the default and legacy is the opt-out", async () =
 			"legacy-optout",
 			{},
 			{
+				ensureChrome: async () => ({ running: true, ready: true }), // else a real Chrome starts
 				legacySearch: async (query) => {
 					legacyCalls2++;
 					return output(query);
@@ -1897,6 +1900,32 @@ test("actual ensure/child cleanup fences replacement until child exit", async ()
 	}
 });
 
+// Recurrence prevented: a search with Google finished and the CLI never exited, held open by the broker process.
+test("closing the browsers ends the Google broker process", async () => {
+	process.env.PI_WEBAIO_CDP_BROKER = "1";
+	const factory = makeBrokerProcessFactory();
+	try {
+		await googleSearchWithDependencies(
+			"left running",
+			{ timeoutMs: 2_000 },
+			{
+				ensureChrome: async () => ({ running: true, ready: true }),
+				brokerProcessFactory: factory,
+				brokerProfileDir: factory.profileDir(),
+			},
+		);
+		const [broker] = factory.children;
+		broker.stdin.end = () => broker.exitNow(); // the real one leaves when its input ends
+		assert.equal(broker.exitCode, null, "kept between searches");
+		await closeBrowsers();
+		assert.notEqual(broker.exitCode, null);
+	} finally {
+		factory.children.at(-1)?.exitNow();
+		await closeGoogleBroker();
+		restoreFlag();
+	}
+});
+
 test("broker infrastructure classification is narrow", () => {
 	assert.equal(isBrokerInfrastructureError({ code: "connection_closed" }), true);
 	assert.equal(
@@ -2951,5 +2980,27 @@ test("cdpAvailable / aiSummaryAvailable gate on file presence", () => {
 		);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+// Last in this file: it cannot be undone. Recurrence prevented: a search lane that came too late
+// started another helper process, and the ending program stayed up behind it.
+test("a program that is ending starts no broker and no other browser process", async () => {
+	delete process.env.PI_WEBAIO_CDP_BROKER;
+	await endBrowsers();
+	const factory = makeBrokerProcessFactory();
+	const deps = {
+		ensureChrome: async () => ({ running: true, ready: true }),
+		brokerProcessFactory: factory,
+		brokerProfileDir: factory.profileDir(),
+	};
+	try {
+		await assert.rejects(
+			googleSearchWithDependencies("too late", { timeoutMs: 2_000 }, deps),
+			/program is ending/,
+		);
+		assert.equal(factory.calls(), 0);
+	} finally {
+		restoreFlag();
 	}
 });

@@ -12,6 +12,8 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { createContext, runInContext } from "node:vm";
+import { parseHTML } from "linkedom";
 import { WebSocketServer } from "ws";
 
 const {
@@ -22,7 +24,7 @@ const {
 	evalInMainContext,
 	cdpPortFromChromeCmdline,
 } = await import("../src/verticals/_cdp-shared.ts");
-const { searchReddit, isRedditBlocked, redditBlockReason } = await import(
+const { searchReddit, isRedditBlocked, redditBlockReason, redditPostLine } = await import(
 	"../src/verticals/reddit_search.ts",
 );
 
@@ -148,7 +150,7 @@ test("Reddit search registers stealth before navigating and names the block reas
 					if (expr.includes("js_challenge")) {
 						reply({ result: { value: "network-security" } });
 					} else if (expr.includes("sdui-post-unit")) {
-						reply({ result: { value: "1" } });
+						reply({ result: { value: "0" } });
 					} else {
 						reply({ result: { value: "" } });
 					}
@@ -164,7 +166,7 @@ test("Reddit search registers stealth before navigating and names the block reas
 	await writeFile(join(profile, "DevToolsActivePort"), `${port}\n/devtools/browser/test\n`);
 	const restoreEnv = pinProfileEnv(profile);
 	try {
-		const result = await searchReddit("typescript strict mode");
+		const result = await searchReddit("typescript strict mode", { deadlineAt: Date.now() + 2_900 });
 		assert.equal(result?.ok, false);
 		assert.match(result?.error ?? "", /network-security/);
 		assert.ok(stealthSourceLength > 100, "stealth script source was registered");
@@ -479,4 +481,123 @@ test("execution-context listener cleanup and explicit cache cleanup", async () =
 	clearMainContext("session-a");
 	await evalInMainContext(fake, "session-a", "1");
 	assert.equal(calls.filter((method) => method === "Runtime.enable").length, 3);
+});
+
+/** Search against a stand-in Chrome that never reports the page as loaded. */
+async function searchFakeReddit(evaluate, options) {
+	const profile = await mkdtemp(join(tmpdir(), "pi-webaio-reddit-profile-"));
+	const server = createServer((_req, res) => res.end('{"Browser":"test"}'));
+	const wss = new WebSocketServer({ server });
+	wss.on("connection", (socket) => {
+		socket.on("message", (data) => {
+			const { id, method, params } = JSON.parse(data.toString());
+			const results = {
+				"Target.getTargets": { targetInfos: [] },
+				"Target.createTarget": { targetId: "t" },
+				"Target.attachToTarget": { sessionId: "s" },
+				"Runtime.evaluate": { result: { value: evaluate(params?.expression ?? "") } },
+			};
+			if (method === "Runtime.enable") {
+				const context = { id: 1, auxData: { isDefault: true, type: "default" } };
+				const event = { method: "Runtime.executionContextCreated", sessionId: "s", params: { context } };
+				socket.send(JSON.stringify(event));
+			}
+			socket.send(JSON.stringify({ id, result: results[method] ?? {} }));
+		});
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	await writeFile(
+		join(profile, "DevToolsActivePort"),
+		`${server.address().port}\n/devtools/browser/test\n`,
+	);
+	const restoreEnv = pinProfileEnv(profile);
+	try {
+		return await searchReddit("levers", options);
+	} finally {
+		restoreEnv();
+		await new Promise((resolve) => wss.close(resolve));
+		await new Promise((resolve) => server.close(resolve));
+	}
+}
+
+// Recurrence prevented: the lane waited for the load event and ran out of its 2.9 s in normal searches;
+// and every post read "0 pts · 0 comments", because the visible numbers are filled in later.
+test("Reddit search reads posts and their counts before the page has loaded", async () => {
+	const { document } = parseHTML(`<div data-testid="sdui-post-unit">
+		<a data-testid="post-title" href="/r/tools/comments/1/levers/" aria-label="Levers"></a>
+		<span data-testid="search-subreddit-desc-text">r/tools</span>
+		<div data-testid="search-counter-row">
+			<faceplate-number number="1274"></faceplate-number><faceplate-number number="71"></faceplate-number>
+		</div></div>`);
+	const context = createContext({ document: Object.assign(document, { readyState: "interactive" }), location: { href: "" } });
+	const out = await searchFakeReddit(
+		(expression) => (expression.includes("js_challenge") ? "" : runInContext(expression, context)),
+		{ deadlineAt: Date.now() + 2_900 },
+	);
+	assert.equal(out.ok, true, out.error);
+	assert.equal(out.results[0].score, 1274);
+	assert.equal(out.results[0].comments, 71);
+	assert.equal(redditPostLine({ ...out.results[0], subreddit: "tools" }), "r/tools · 1274 points · 71 comments");
+	assert.equal(redditPostLine({ subreddit: "tools" }), "r/tools", "an unknown count is not zero");
+});
+
+// Recurrence prevented: a blocked page read "timed out after 2.9s", which says to try again.
+test("Reddit search names a block within a normal search's time", async () => {
+	const out = await searchFakeReddit(
+		(expression) => (expression.includes("js_challenge") ? "network-security" : 0),
+		{ deadlineAt: Date.now() + 2_900 },
+	);
+	assert.equal(out.ok, false);
+	assert.match(out.error, /network-security/);
+});
+
+const POST = `<div data-testid="sdui-post-unit"><a data-testid="post-title" href="/r/tools/comments/N/levers/" aria-label="Levers"></a></div>`;
+/** A Reddit page that changes over time: `at(ms)` gives its readyState, body and visible text. */
+function changingPage(at) {
+	const started = Date.now();
+	return (expression) => {
+		const { state = "complete", posts = 0, text = "" } = at(Date.now() - started);
+		const html = Array.from({ length: posts }, (_, i) => POST.replace("N", String(i))).join("");
+		const { document } = parseHTML(`<html><body>${html}</body></html>`);
+		const page = { readyState: state, body: { innerText: text } };
+		const doc = new Proxy(document, {
+			get: (target, key) => {
+				const value = key in page ? page[key] : target[key];
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+		return runInContext(expression, createContext({ document: doc, location: { href: "" } }));
+	};
+}
+
+// Recurrence prevented: a check page that clears by itself was reported as a block after half a second,
+// and the page after it was called empty because it inherited the time already waited.
+test("Reddit search waits for a check page to clear when it has the time", async () => {
+	const out = await searchFakeReddit(
+		changingPage((ms) =>
+			ms < 900 ? { text: "Please wait while we verify" } : ms < 3_600 ? {} : { posts: 3 },
+		),
+		{ deadlineAt: Date.now() + 20_000 },
+	);
+	assert.equal(out.ok, true, out.error);
+	assert.equal(out.count, 3);
+});
+
+// Recurrence prevented: only the first of the posts was returned when the page adds them one after another.
+test("Reddit search takes the posts that are still arriving", async () => {
+	const out = await searchFakeReddit(
+		changingPage((ms) => ({ state: "interactive", posts: ms < 250 ? 1 : ms < 500 ? 10 : 25 })),
+		{ deadlineAt: Date.now() + 2_900 },
+	);
+	assert.equal(out.count, 25, out.error);
+});
+
+// Recurrence prevented: a search about captchas was reported as a captcha page.
+test("Reddit search does not take a post's words for a block", async () => {
+	const out = await searchFakeReddit(
+		changingPage(() => ({ posts: 2, text: "Best captcha solver? Cloudflare access denied" })),
+		{ deadlineAt: Date.now() + 2_900 },
+	);
+	assert.equal(out.ok, true, out.error);
+	assert.equal(out.count, 2);
 });

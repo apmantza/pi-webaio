@@ -48,9 +48,10 @@ const {
 const { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } =
 	await import("@earendil-works/pi-ai");
 const { default: webaio } = await import("../index.ts");
+const { getSharedBrowserPool } = await import("../src/browser-pool.ts");
 
 /** Run one code mode script in a fresh session and return the tool's result. */
-async function runScript(code) {
+async function runScript(code, beforeEnd = () => {}) {
 	const faux = fauxProvider();
 	const modelRuntime = await ModelRuntime.create({
 		authPath: join(home, "auth.json"),
@@ -87,6 +88,7 @@ async function runScript(code) {
 		await session.prompt("go");
 		const reply = session.messages.find((m) => m.role === "toolResult");
 		assert.ok(reply, "the codemode tool ran");
+		await beforeEnd(session);
 		return reply.content.map((c) => c.text ?? "").join("\n");
 	} finally {
 		session.dispose();
@@ -120,4 +122,14 @@ test("every tool is callable from a script and declares its result", async () =>
 		/aio_webcontent,aio_webfetch,aio_webmap,aio_webpull,aio_webquery,aio_webresearch,aio_webresult,aio_websearch/,
 	);
 	assert.match(out, /missing=false/);
+});
+
+// Recurrence prevented: nothing closed the browser kept warm between fetches when a pi session ended.
+test("the end of a pi session closes the warm browser", async () => {
+	const pool = getSharedBrowserPool();
+	await runScript(`text("hi")`, async (session) => {
+		assert.equal(pool.closed, false);
+		await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+	});
+	assert.equal(pool.closed, true);
 });

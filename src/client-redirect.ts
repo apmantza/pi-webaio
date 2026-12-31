@@ -98,3 +98,33 @@ export function extractClientSideRedirect(
 	}
 	return null;
 }
+
+/**
+ * True for the links Google wraps its results in (`/goto?`, `/url?`). The page
+ * they lead to cannot be read from them; only Google can say, by redirecting.
+ */
+export function isGoogleRedirectUrl(url: string): boolean {
+	try {
+		const { hostname, pathname } = new URL(url);
+		return (
+			(hostname === "google.com" || hostname.endsWith(".google.com")) &&
+			(pathname === "/goto" || pathname === "/url")
+		);
+	} catch {
+		return false;
+	}
+}
+
+/** True for an address where Google asks the reader something instead of showing a page. */
+export function isGoogleCheckUrl(url: string): boolean {
+	try {
+		const { hostname, pathname } = new URL(url);
+		return (
+			hostname === "consent.google.com" ||
+			((hostname === "google.com" || hostname.endsWith(".google.com")) &&
+				pathname.startsWith("/sorry/"))
+		);
+	} catch {
+		return false;
+	}
+}

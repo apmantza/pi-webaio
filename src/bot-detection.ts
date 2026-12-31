@@ -12,6 +12,7 @@ export interface BotBlockResult {
 		| "datadome"
 		| "incapsula"
 		| "akamai"
+		| "google"
 		| "generic";
 	/** Human-readable explanation. */
 	message: string;
@@ -125,6 +126,21 @@ const GENERIC_BOT_MARKERS = [
 	"ddos protection",
 	"bot detection",
 ];
+
+/**
+ * The answer for a page that is still one of Google's wrapped result links, or
+ * that ended on Google's check: the link was not opened. Told by the address, because
+ * the page is worded in the reader's language.
+ */
+export const GOOGLE_LINK_CHECK: BotBlockResult = {
+	blocked: true,
+	blockerType: "google",
+	message:
+		"Google asked for verification instead of opening this result link. Search for the page's title to get its own address.",
+	retryable: false,
+	phase: "generic_block",
+	confidence: 1,
+};
 
 /**
  * Analyze HTML/text content for known anti-bot / blocking pages.

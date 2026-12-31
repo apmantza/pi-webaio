@@ -93,6 +93,34 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Fixed
 
+- **Programs end when their work is done.** The CLI exits after a search with Google or an `aio-webpull`, and the MCP
+  server exits when its client leaves, cancelling what still runs; both used to stay up behind the Google helper process
+  or the browser kept warm between fetches. Pages still being prefetched can hold the CLI for up to 15 s each, two at a time. pi closes that
+  browser when a session ends, and a script using `pi-webaio/sdk` can call `closeBrowser()`.
+
+- **The CLI exits 1 when a call failed**, as it documents; it exited 0, so scripts took a blocked or missing page for a
+  success. The message now goes to stderr. `--json` prints the result either way, with `ok` and `error`.
+
+- **A refused or unreachable address says why.** `aio-webpull` reported `[object Object]` or `HTTP unknown`.
+
+- **`aio-websearch` returns at most `max` results**, best first. It returned every engine's list added up, so the
+  default of 8 gave 15 or more. Snippets are one line of at most 300 characters, the site is no longer repeated beside
+  an address that shows it, and addresses lose tracking parameters but keep their `www.`.
+
+- **Google results are easier to open.** Google opens only about two of its wrapped links per results page to a program.
+  Those are now read from the redirect without loading the page, the rest rank after every result with a real address, with their site named, and
+  `aio-webfetch` still opens them. When Google answers with its verification page instead, the fetch fails as `blocked`
+  rather than returning that page as the content. Dates are in English on every machine.
+
+- **Reddit answers within a normal search.** It waited for Google and then for the whole page, so it usually timed out.
+  Points and comments show the real numbers instead of 0, and a block page is named instead of reported as a timeout.
+
+- **Starting Chrome no longer kills other programs.** With another program on port 9222, it stopped the first one that
+  had the port open, which could be the MCP server itself. It now stops only a debugging Chrome listening there, also with `--kill`.
+
+- **Pages that differ only in their query are saved to different files.** `item?id=2` overwrote `item?id=1`; the file
+  name now ends in a short hash of the query.
+
 - **A comment in a code block is no longer taken for a heading.** `prune`, `budgetTokens` and `diff` split pages at
   `# comment` lines inside code blocks, so they listed comments as omitted sections, reported them as changed ones and
   could return half a code block. They now share one code-block rule with the outline, and so does the

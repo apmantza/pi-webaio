@@ -14,6 +14,8 @@ function harness({ googleSettles = false }) {
 	registerWebsearchTool(
 		{ registerTool(t) { registered.push(t); } },
 		{
+			// FireCrawl needs no key: without this the test asks it for real.
+			searchFirecrawl: async () => ({ results: [], latencyMs: 0, status: "skipped" }),
 			loadGoggles: async () => ({ name: "t", rules: [] }),
 			searchWeb: async () => ({
 				results: [{ title: "H", url: "https://example.com/h", snippet: "s", domain: "example.com" }],
@@ -92,6 +94,8 @@ test("#201: the genuine Reddit budget miss still reports timeout", async () => {
 	registerWebsearchTool(
 		{ registerTool(t) { registered.push(t); } },
 		{
+			// FireCrawl needs no key: without this the test asks it for real.
+			searchFirecrawl: async () => ({ results: [], latencyMs: 0, status: "skipped" }),
 			loadGoggles: async () => ({ name: "t", rules: [] }),
 			searchWeb: async () => ({ results: [{ title: "H", url: "https://example.com/h", snippet: "s", domain: "example.com" }], ddgCount: 1, braveCount: 0, yahooCount: 0, bingCount: 0, redditCount: 0 }),
 			ensureChrome: async () => ({ running: true, ready: true }),

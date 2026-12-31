@@ -26,7 +26,10 @@
 import { smartFetch } from "../fetch.ts";
 import { ghFetch } from "../github-api.ts";
 import { searchWeb as defaultSearchWeb } from "../search.ts";
-import { searchReddit as defaultSearchReddit } from "./reddit_search.ts";
+import {
+	redditPostLine,
+	searchReddit as defaultSearchReddit,
+} from "./reddit_search.ts";
 
 /** Platforms reachable through `aio-websearch(source: …)`. */
 export type VerticalSearchSource = "github" | "reddit" | "x" | "grep.app";
@@ -599,9 +602,7 @@ export async function searchRedditSource(
 		const items = out.results.slice(0, max).map((result) => ({
 			title: result.title,
 			url: result.url,
-			snippet: result.subreddit
-				? `r/${result.subreddit} · ${result.score} points · ${result.comments} comments`
-				: "",
+			snippet: redditPostLine(result),
 			meta: {
 				subreddit: result.subreddit,
 				score: result.score,
@@ -939,6 +940,8 @@ function formatMeta(meta: VerticalSearchMeta | undefined): string {
 	for (const [key, value] of Object.entries(meta)) {
 		if (value === undefined || value === "" || value === false) continue;
 		if (key === "stars") parts.push(`★ ${Number(value).toLocaleString("en-US")}`);
+		else if (key === "subreddit") parts.push(`r/${value}`);
+		else if (key === "score") parts.push(`${value} points`);
 		else if (key === "comments") parts.push(`${value} comments`);
 		else if (key === "openIssues") parts.push(`${value} open issues`);
 		else if (key === "archived") parts.push("archived");
@@ -977,7 +980,9 @@ export function renderVerticalSearchResults(
 			`${index + 1}. **${item.title}**${meta ? ` — ${meta}` : ""}`,
 			`   ${item.url}`,
 		];
-		if (item.snippet) lines.push(`   ${item.snippet}`);
+		// A Reddit snippet only says what the line above already does.
+		const repeated = item.snippet?.split(" · ").every((part) => meta.includes(part));
+		if (item.snippet && !repeated) lines.push(`   ${item.snippet}`);
 		return lines.join("\n");
 	});
 
