@@ -26,7 +26,7 @@ import {
 	loadRegisteredTool,
 	LAZY_TOOL_NAMES,
 } from "./tools/lazy.ts";
-import type { RegisteredTool } from "./tools/lazy.ts";
+import type { RegisteredTool, ToolAnnotations } from "./tools/lazy.ts";
 import {
 	runInCallContext,
 	type CallPolicy,
@@ -67,6 +67,8 @@ export interface RunToolOptions {
 	providers?: ProviderTransport;
 	/** Limits this call must keep. */
 	policy?: CallPolicy;
+	/** Where relative paths start (research bundles, a `goggles` file). Default: the program's directory. */
+	cwd?: string;
 }
 
 export interface CallToolResult<N extends ToolName> {
@@ -83,6 +85,8 @@ export interface ToolInfo {
 	description: string;
 	promptSnippet: string;
 	promptGuidelines: string[];
+	/** What a call does to its surroundings, as MCP and pi describe it. */
+	annotations: ToolAnnotations;
 	/** Clean JSON Schema (no TypeBox $schema/$id metadata). */
 	parameters: Record<string, unknown>;
 	/** JSON Schema of the typed result `callTool` returns. */
@@ -142,6 +146,7 @@ export function listTools(): ToolInfo[] {
 		description: t.description,
 		promptSnippet: t.promptSnippet,
 		promptGuidelines: t.promptGuidelines,
+		annotations: t.annotations,
 		parameters: t.parameters,
 		outputSchema: OUTPUT_SCHEMAS[t.name],
 	}));
@@ -167,7 +172,7 @@ async function execute(
 	const { validParams } = await import("./tools/validate-params.ts");
 	const valid = validParams(tool.name as ToolName, params);
 	return runInCallContext(
-		{ providers: opts.providers, policy: opts.policy },
+		{ providers: opts.providers, policy: opts.policy, cwd: opts.cwd },
 		() =>
 			tool.execute(
 				`sdk-${Date.now()}-${Math.random().toString(36).slice(2)}`,

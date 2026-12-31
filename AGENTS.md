@@ -197,7 +197,7 @@ pi-webaio/
 ### 3. `aio-webcontent`
 
 - Retrieves previously fetched content from session storage by URL
-- Returns **full untruncated content** — no data loss
+- Gives an agent up to 10,000 tokens and says when it shortened the page; the typed result has the whole page
 - Survives restarts (disk cache, lazy-loaded)
 - Supports `budgetTokens` + `query` for budget-aware pruning of the stored content
 - Parameters: `url` (string)

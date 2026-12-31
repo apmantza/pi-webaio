@@ -180,7 +180,7 @@ export async function main(argv: string[]): Promise<number> {
 		if (jsonMode) {
 			process.stdout.write(
 				JSON.stringify(
-					{ tool: cmd, ok: result.ok, error, text, details },
+					{ tool: cmd, ok: result.ok, error, text, result, details },
 					null,
 					2,
 				) + "\n",

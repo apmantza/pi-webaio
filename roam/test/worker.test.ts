@@ -78,6 +78,18 @@ mock.module("wreq-js", {
 		createSession: async () => ({ fetch: network, close: async () => {} }),
 	},
 } as never);
+// A browser that never starts: a real one would ask the live address.
+let browsers = 0;
+mock.module("playwright", {
+	namedExports: {
+		chromium: {
+			launch: async () => {
+				browsers++;
+				throw new Error("no browser here");
+			},
+		},
+	},
+} as never);
 mock.method(globalThis, "fetch", (input: string | URL | Request, init?: RequestInit) =>
 	network(input instanceof Request ? input.url : String(input), init),
 );
@@ -199,6 +211,15 @@ describe("the web tools in a session", () => {
 			`await tools.webaio__tools__fetch({ urls: ["http://169.254.169.254/latest/"] }); throw new Error("stopped");`,
 		);
 		assert.match(later.text, /webaio__tools__fetch \((?!ok)/);
+	});
+
+	// Recurrence prevented: a site that builds its pages by script came down empty, and nothing could be done about it.
+	it("download a site through a browser when asked to", async () => {
+		const pull = (more: string) => script(`return await tools.webaio__tools__pull({ url: "${SITE}/", max: 1${more} }).then((r) => r.ok, () => false);`);
+		await pull("");
+		assert.equal(browsers, 0);
+		await pull(", render: true");
+		assert.ok(browsers > 0);
 	});
 
 	it("download a site, save it on the session's machine and search it", async () => {

@@ -22,6 +22,8 @@ Only place modules there that you wrote yourself or fully trust.
 ~/.pi/agent/webaio/verticals/
 ```
 
+With pi's directory moved (`PI_CODING_AGENT_DIR` or `--agent-dir`), it is `webaio/verticals/` in there.
+
 Create the directory if it does not exist:
 
 ```sh

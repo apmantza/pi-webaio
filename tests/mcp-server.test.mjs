@@ -138,6 +138,12 @@ test("MCP server lists all 8 aio-* tools with valid object inputSchema", async (
 
 		for (const tool of listResp.result.tools) {
 			assert.ok(tool.name, "Tool has name");
+			// Without the hint a client asks before every search.
+			assert.equal(
+				tool.annotations.readOnlyHint,
+				!["aio-webpull", "aio-webresearch"].includes(tool.name),
+				tool.name,
+			);
 			assert.ok(
 				typeof tool.description === "string" && tool.description.length > 0,
 				`Tool ${tool.name} has description`,

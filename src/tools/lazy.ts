@@ -9,6 +9,7 @@
  * truth for runtime behavior.
  */
 
+import { runInCallContext } from "../call-context.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { redactSecrets } from "../redact.ts";
 import { OUTPUT_SCHEMAS, type ToolName } from "./output-schemas.ts";
@@ -42,12 +43,33 @@ type ToolModule = {
 
 export type Ready = () => Promise<void>;
 
+/** What a call does to its surroundings, as MCP and pi describe it. */
+export type ToolAnnotations = {
+	readOnlyHint: boolean;
+	destructiveHint?: boolean;
+	idempotentHint?: boolean;
+	openWorldHint: boolean;
+};
+
+// Their own cache of fetched pages does not count as a change.
+const READS_WEB: ToolAnnotations = { readOnlyHint: true, openWorldHint: true };
+const READS_CACHE: ToolAnnotations = { readOnlyHint: true, openWorldHint: false };
+const WRITES_FILES: ToolAnnotations = {
+	readOnlyHint: false,
+	destructiveHint: false,
+	openWorldHint: true,
+};
+// A second run in the same `outDir` replaces the first one's files, an edited CLAIMS.md too.
+const REPLACES_FILES: ToolAnnotations = { ...WRITES_FILES, destructiveHint: true };
+
 type LazyTool = {
 	name: ToolName;
 	label: string;
 	description: string;
 	promptSnippet: string;
+	/** pi lists them among all other rules, so each names its tool. */
 	promptGuidelines: string[];
+	annotations: ToolAnnotations;
 	parameters: JsonSchema;
 	needsUserExtractors?: boolean;
 	needsCache?: boolean;
@@ -128,13 +150,12 @@ export const lazyTools: LazyTool[] = [
 			"Search the web (deduped results with sourceType), or platform index via source: github|reddit|x|grep.app (x partial; grep.app keyless code). Open web: returns what is ready after 3.5 s. Reddit lane: reddit:true.",
 		promptSnippet: "Search the web, GitHub, Reddit, or X for current information or references",
 		promptGuidelines: [
-			"Use for current/external information.",
-			"Fetch top hits with aio-webfetch/aio-webpull.",
-			"Google on by default; google:false skips. Reddit lane opt-in: reddit:true.",
-			'Asking what people say on X, GitHub repos/issues/code, or what Reddit thinks? Use source:"github"|"reddit"|"x" (+type; +subreddit=archive fallback). x partial only — indexed posts, never native.',
-			'Keyless public code search across repos: source:"grep.app" (repo:/language: filters; no auth).',
-			"compact:true = one line/result for scouting.",
+			"Use aio-websearch for current or external information, then aio-webfetch on the best hits.",
+			'aio-websearch source:"github"|"reddit"|"x" (+type; +subreddit = archive fallback) searches one platform; x only has the posts that web search engines indexed.',
+			'aio-websearch source:"grep.app" searches public code without a login (repo: and language: filters).',
+			"aio-websearch asks Google unless google:false, and Reddit only with reddit:true; compact:true gives one line per result.",
 		],
+		annotations: READS_WEB,
 		parameters: schema(
 			{
 				query: string("Search query."),
@@ -175,12 +196,12 @@ export const lazyTools: LazyTool[] = [
 		promptSnippet:
 			"aio-webfetch(url|urls, query?, budgetTokens?, …): fetch to markdown, cached. Read saved file for full text.",
 		promptGuidelines: [
-			"`url` (or `urls:[…]` for batches) is the only mandatory parameter — everything else is optional; omit rather than guess.",
-			"Use for specific page(s); aio-webpull for whole sites.",
-			"Read saved file for full content.",
-			"urls:[...]=parallel; +query=cited answer.",
-			"`summarize:true` only when a lossy AI summary is wanted; the default preview/outline is lossless.",
+			"Use aio-webfetch for specific pages: only `url` (or `urls:[…]`) is needed, so omit options rather than guess.",
+			"aio-webfetch with `query` returns only the passages that answer it, with sources for several `urls`.",
+			"The aio-webfetch preview or outline drops nothing: the whole page is in the saved file and in aio-webcontent.",
+			"aio-webfetch `summarize:true` gives a lossy AI summary.",
 		],
+		annotations: READS_WEB,
 		needsUserExtractors: true,
 		needsCache: true,
 		parameters: schema({
@@ -287,12 +308,13 @@ export const lazyTools: LazyTool[] = [
 		label: "Web Content",
 		needsCache: true,
 		description:
-			"Cached content by URL (stored after fetch/pull).",
+			"Cached content by URL (stored after fetch/pull); a long page is shortened to 10,000 tokens, or to budgetTokens.",
 		promptSnippet: "Get stored content from a previous fetch",
 		promptGuidelines: [
-			"Full cached content by URL, no re-download.",
-			"diff:true = changed sections vs previous version.",
+			"Use aio-webcontent to read a page fetched before without downloading it again; of a long page, `query` picks what is kept.",
+			"aio-webcontent `diff:true` shows what changed since the version before.",
 		],
+		annotations: READS_CACHE,
 		parameters: schema(
 			{
 				url: string("Cached URL."),
@@ -322,10 +344,9 @@ export const lazyTools: LazyTool[] = [
 			"Stored result by response ID; unknown ID lists recent results.",
 		promptSnippet: "Retrieve a stored web scrape by response ID",
 		promptGuidelines: [
-			"Retrieve by response ID.",
-			"IDs shown after fetch.",
-			"By URL: aio-webcontent.",
+			"Use aio-webresult with the response ID that a fetch printed; by URL, use aio-webcontent.",
 		],
+		annotations: READS_CACHE,
 		parameters: schema(
 			{ id: string("Response ID.") },
 			["id"],
@@ -341,11 +362,9 @@ export const lazyTools: LazyTool[] = [
 			"Discover a site's pages (sitemap/robots/nav/crawl; GitHub URLs get tree + feature URLs) without fetching content; URLs grouped by source.",
 		promptSnippet: "Discover pages on a website without fetching content",
 		promptGuidelines: [
-			"Discover pages before a pull.",
-			"GitHub: tree + architecture + feature URLs.",
-			"Grouped by source (sitemap/robots/nav/crawl).",
-			"Use aio-webpull to actually fetch and convert the discovered pages.",
+			"Use aio-webmap to see which pages a site has, or the files and links of a GitHub repository, before fetching or pulling.",
 		],
+		annotations: READS_WEB,
 		parameters: schema(
 			{
 				url: string(
@@ -372,9 +391,9 @@ export const lazyTools: LazyTool[] = [
 			"Pull site to local markdown via sitemap/nav/crawl (query: aio-webquery). Advanced: compile/resume/routes/bypass.",
 		promptSnippet: "Pull an entire website into local markdown files",
 		promptGuidelines: [
-			"Use aio-webpull to download a whole site/docs collection into local markdown, offline-queryable via aio-webquery.",
-			"Inspect pulled files with the read tool.",
+			"Use aio-webpull to save a whole site or docs collection as local markdown, then search it with aio-webquery.",
 		],
+		annotations: WRITES_FILES,
 		parameters: schema(
 			{
 				url: string("Site URL."),
@@ -421,10 +440,9 @@ export const lazyTools: LazyTool[] = [
 			"Offline BM25 search of an aio-webpull corpus; top-k chunks with file/URL/breadcrumb.",
 		promptSnippet: "Search pulled docs locally with BM25",
 		promptGuidelines: [
-			"Search pulled content offline.",
-			"No index yet: aio-webpull builds it.",
-			"Live search: aio-websearch/aio-webfetch.",
+			"Use aio-webquery to search a site that aio-webpull saved, offline.",
 		],
+		annotations: READS_CACHE,
 		parameters: schema(
 			{
 				query: string("Corpus query."),
@@ -451,11 +469,10 @@ export const lazyTools: LazyTool[] = [
 		promptSnippet:
 			"aio-webresearch(query, queries?, …): single-round research bundle under .pi/webaio-research/",
 		promptGuidelines: [
-			"Multi-source research with durable audit trail.",
-			"Single-round only (no follow-up loop).",
-			"Fill CLAIMS.md from EVIDENCE.md.",
-			"queries: complementary phrasings widen coverage.",
+			"Use aio-webresearch for a question that needs several sources and a saved audit trail; `queries` with other phrasings finds more.",
+			"aio-webresearch makes one round; write the cited claims into its CLAIMS.md from EVIDENCE.md.",
 		],
+		annotations: REPLACES_FILES,
 		parameters: schema(
 			{
 				query: string("Research question."),
@@ -636,9 +653,12 @@ function registerLazyTool(
 
 	pi.registerTool({
 		...metadata,
-		async execute(toolCallId, params, signal, onUpdate) {
+		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			const tool = await getRuntime();
-			return tool.execute(toolCallId, params, signal, onUpdate);
+			// pi can run a session in another directory than its own process.
+			return runInCallContext({ cwd: ctx?.cwd }, () =>
+				tool.execute(toolCallId, params, signal, onUpdate),
+			);
 		},
 		renderCall(args, theme) {
 			return (

@@ -1,4 +1,4 @@
-import { throwIfAborted } from "../call-context.ts";
+import { callCwd, throwIfAborted } from "../call-context.ts";
 import { failed, succeeded } from "./tool-result.ts";
 import { TOOL_METADATA } from "./lazy.ts";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -53,11 +53,8 @@ export function resolveOutDir(
 	// polluting the working tree, since only the default research path is
 	// gitignored. Absolute paths stay honored for scripts that own their
 	// storage layout.
-	if (outDir) {
-		if (isAbsolute(outDir)) return resolve(outDir);
-		return resolve(process.cwd(), ".pi", "webaio-research", outDir);
-	}
-	return resolve(process.cwd(), ".pi", "webaio-research", defaultName);
+	if (outDir && isAbsolute(outDir)) return resolve(outDir);
+	return resolve(callCwd(), ".pi", "webaio-research", outDir || defaultName);
 }
 
 /** The start of a source's best passage, on one line. */

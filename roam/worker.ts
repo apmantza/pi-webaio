@@ -75,6 +75,10 @@ const MAX_SUBJECT = 300;
 
 const Query = str({ min: 1, max: 1000 });
 const Url = described(str({ min: 1, max: 4096 }), "A web address.");
+const Prefer = opt(
+	described(oneOf("docs-first", "research", "news-balanced"), "Which sources rank first: official docs, papers, or a mix of news sites."),
+);
+const Render = opt(described(bool(), "Runs the page's scripts in a browser first. Slow; for pages that come back empty."));
 const Folder = opt(
 	described(str({ min: 1, max: 1024 }), "Where to save the Markdown files on this session's machine: a new or empty folder."),
 );
@@ -126,9 +130,9 @@ const WEB_TOOLS = [
 			max: opt(int({ min: 1, max: 20 })),
 			source: opt(oneOf("github", "grep.app", "reddit", "x")),
 			// No "code": GitHub searches code only for a login, which this plugin never uses.
-			type: opt(oneOf("repositories", "issues", "posts")),
-			subreddit: opt(str({ max: 64 })),
-			prefer: opt(oneOf("docs-first", "research", "news-balanced")),
+			type: opt(described(oneOf("repositories", "issues", "posts"), "What `source` looks for.")),
+			subreddit: opt(described(str({ max: 64 }), "Only this subreddit, with `source` reddit.")),
+			prefer: Prefer,
 		}),
 		about: "query",
 		params: ({ query, max, source, type, subreddit, prefer }, { results, chrome }) => ({
@@ -150,11 +154,11 @@ const WEB_TOOLS = [
 		parameters: obj({
 			urls: arr(Url, { min: 1, max: 20 }),
 			question: opt(Query),
-			passages: opt(int({ min: 1, max: 20 })),
+			passages: opt(described(int({ min: 1, max: 20 }), "The most passages `question` gives.")),
 			format: opt(oneOf("markdown", "text", "html")),
 			outline: opt(described(bool(), "Only the headings, with the length of each section.")),
-			render: opt(described(bool(), "Runs the page's scripts in a browser first. Slow.")),
-			bypassPaywall: opt(bool()),
+			render: Render,
+			bypassPaywall: opt(described(bool(), "Asks for an archived copy of a paywalled page, where the workspace allows it.")),
 		}),
 		about: "urls",
 		params: ({ urls, question, passages, format, outline, render, bypassPaywall }) => ({
@@ -214,14 +218,19 @@ const WEB_TOOLS = [
 		name: "aio-webpull",
 		description:
 			"Downloads a site as Markdown, page by page. The `query` tool then searches it by the `site` this gives. `folder` also saves the files on this session's machine.",
-		parameters: obj({ url: Url, max: opt(int({ min: 1, max: 500 })), folder: Folder }),
+		parameters: obj({
+			url: Url,
+			max: opt(described(int({ min: 1, max: 500 }), "Pages, 100 at first.")),
+			render: Render,
+			folder: Folder,
+		}),
 		about: "url",
 		writes: true,
 		// Each download has a directory of its own: one by host would also hold the pages `fetch` read there, and a
 		// second download would find the first one done and add nothing.
-		params: ({ url, max }, _options, { dir }) => ({
+		params: ({ url, max, render }, _options, { dir }) => ({
 			url,
-			mode: "fast",
+			mode: render === true ? "browser" : "fast",
 			out: join(dir, SITES, siteOf(url)),
 			...(max === undefined ? {} : { max }),
 		}),
@@ -261,7 +270,7 @@ const WEB_TOOLS = [
 			// The tool runs six searches at most, and the question is one of them.
 			subQuestions: opt(arr(Query, { max: 5 })),
 			maxSources: opt(int({ min: 3, max: 12 })),
-			prefer: opt(oneOf("docs-first", "research", "news-balanced")),
+			prefer: Prefer,
 			folder: Folder,
 		}),
 		about: "question",

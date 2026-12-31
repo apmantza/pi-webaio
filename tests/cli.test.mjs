@@ -179,6 +179,7 @@ test("CLI --json prints a structured JSON result", async () => {
 		"text is non-empty",
 	);
 	assert.ok(parsed.details !== undefined, "details present");
+	assert.equal(parsed.result.ok, true, "typed result, which is never shortened");
 });
 
 // ─── Failed calls and leaving ─────────────────────────────────────────────
