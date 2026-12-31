@@ -283,7 +283,8 @@ test("websearch classifies searchReddit's own response-budget miss as timeout, n
 	assert.equal(result.details.engineStatus.reddit.status, "timeout");
 });
 
-test("websearch serializes Reddit CDP after Google when both lanes are enabled", async () => {
+// Recurrence prevented: Reddit waited for Google and then had under a second left, so it timed out.
+test("websearch runs Reddit beside Google, not after it", async () => {
 	const events = [];
 	const registered = [];
 
@@ -327,7 +328,7 @@ test("websearch serializes Reddit CDP after Google when both lanes are enabled",
 			},
 			searchReddit: async () => {
 				events.push("reddit-start");
-				assert.deepEqual(events, ["google-start", "google-done", "reddit-start"]);
+				assert.deepEqual(events, ["google-start", "reddit-start"]);
 				return { ok: true, elapsed: 1, results: [] };
 			},
 			cdpAvailable: () => true,
@@ -342,6 +343,74 @@ test("websearch serializes Reddit CDP after Google when both lanes are enabled",
 		max: 10,
 	});
 
-	assert.deepEqual(events, ["google-start", "google-done", "reddit-start"]);
+	assert.deepEqual(events, ["google-start", "reddit-start", "google-done"]);
 	assert.equal(result.details.googleCount, 1);
+});
+
+/** A search whose web lane returns ten pages and whose Google lane returns `google`. */
+async function searchWith(google, params, deps = {}) {
+	const registered = [];
+	const hit = (n) => ({
+		title: `Page ${n}`,
+		url: `https://site${n}.example/page`,
+		snippet: "s",
+		domain: `site${n}.example`,
+	});
+	registerWebsearchTool(
+		{ registerTool: (tool) => registered.push(tool) },
+		{
+			loadGoggles: async () => ({ name: "test", rules: [] }),
+			searchWeb: async () => ({
+				results: Array.from({ length: 10 }, (_, n) => hit(n)),
+				ddgCount: 10,
+				braveCount: 0,
+				yahooCount: 0,
+				bingCount: 0,
+				redditCount: 0,
+				engineStatus: buildEngineStatusMap([]),
+			}),
+			ensureChrome: async () => ({ running: true, ready: true }),
+			googleSearch: async () => ({ results: google }),
+			cdpAvailable: () => true,
+			providerAvailable: (id) => id === "google",
+			...deps,
+		},
+	);
+	return registered[0].execute("test-call", { google: true, ...params });
+}
+
+// Recurrence prevented: `max: 8` printed 15 results, all engines' lists added up.
+test("websearch returns no more results than asked for", async () => {
+	const google = [{ title: "More", url: "https://more.example/a", snippet: "s", cite: "" }];
+	const { details, content } = await searchWith(google, { query: "max-honoured", max: 3 });
+	assert.equal(details.results.length, 3);
+	assert.equal(content[0].text.match(/^\d+\. /gm).length, 3);
+});
+
+// Recurrence prevented: links only Google can open took the first places, ahead of pages with an address.
+test("websearch lists results without an address of their own last, naming their site", async () => {
+	const link = "https://www.google.com/goto?url=CAESa";
+	const google = [
+		{ title: "Hidden", url: link, snippet: "s", cite: "https://hidden.example › a" },
+	];
+	const { details, content } = await searchWith(google, { query: "opaque-last", max: 11 });
+	assert.equal(details.results.at(-1).url, link);
+	assert.match(content[0].text, /\*\*Hidden\*\* \*\(hidden\.example\)\*/);
+	assert.doesNotMatch(content[0].text, /\(site1\.example\)/);
+	const unnamed = [{ title: "Hidden", url: link, snippet: "s" }];
+	const other = await searchWith(unnamed, { query: "opaque-unnamed", max: 11 });
+	assert.doesNotMatch(other.content[0].text, /\(\S*google\.com\)/, "Google is not where the page is");
+});
+
+// Recurrence prevented: Reddit's block page was reported as "network error".
+test("websearch says why Reddit gave nothing", async () => {
+	const { content } = await searchWith(
+		[],
+		{ query: "reddit-blocked", reddit: true },
+		{
+			providerAvailable: () => true,
+			searchReddit: async () => ({ ok: false, results: [], elapsed: 1, error: "block page (network-security)" }),
+		},
+	);
+	assert.match(content[0].text, /Reddit: error \(block page \(network-security\)\)/);
 });

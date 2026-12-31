@@ -11,10 +11,13 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-const { isGoogleGotoUrl, resolveGoogleGotoUrls, googleSearchWithDependencies } =
+const { resolveGoogleGotoUrls, googleSearchWithDependencies } =
   await import("../src/google-ai.ts");
+const { isGoogleRedirectUrl } = await import("../src/client-redirect.ts");
 
 const GOTO = (tag) => `https://www.google.com/goto?url=CAES${tag}&gsessionid=x`;
+/** What is left of a link Google did not resolve: no session id. */
+const LEFT = (tag) => GOTO(tag).replace("&gsessionid=x", "");
 const FINAL = "https://pi.dev/packages/pi-lens";
 
 /** Stub globalThis.fetch; handler(url) → fake response or throws. */
@@ -28,12 +31,9 @@ function stubFetch(handler) {
   return { calls, restore: () => { globalThis.fetch = original; } };
 }
 
-function fakeResponse(finalUrl) {
-  return {
-    url: finalUrl,
-    status: 200,
-    body: { cancel: async () => {} },
-  };
+/** Google's answer: a redirect naming the next address, or a page without one. */
+function fakeResponse(location) {
+  return new Response(null, location ? { status: 302, headers: { location } } : { status: 200 });
 }
 
 const result = (url, extra = {}) => ({
@@ -44,12 +44,12 @@ const result = (url, extra = {}) => ({
   ...extra,
 });
 
-test("isGoogleGotoUrl: only google /goto and /url wrappers", () => {
-  assert.equal(isGoogleGotoUrl(GOTO("a")), true);
-  assert.equal(isGoogleGotoUrl("https://www.google.com/url?q=https://example.com"), true);
-  assert.equal(isGoogleGotoUrl("https://www.google.com/search?q=x"), false);
-  assert.equal(isGoogleGotoUrl("https://pi.dev/packages"), false);
-  assert.equal(isGoogleGotoUrl("not a url"), false);
+test("isGoogleRedirectUrl: only google /goto and /url wrappers", () => {
+  assert.equal(isGoogleRedirectUrl(GOTO("a")), true);
+  assert.equal(isGoogleRedirectUrl("https://www.google.com/url?q=https://example.com"), true);
+  assert.equal(isGoogleRedirectUrl("https://www.google.com/search?q=x"), false);
+  assert.equal(isGoogleRedirectUrl("https://pi.dev/packages"), false);
+  assert.equal(isGoogleRedirectUrl("not a url"), false);
 });
 
 test("resolveGoogleGotoUrls: resolves goto to canonical, leaves direct hits untouched", async () => {
@@ -76,19 +76,50 @@ test("resolveGoogleGotoUrls: fetch failure keeps the goto URL", async () => {
   try {
     const input = [result(GOTO("a"))];
     const out = await resolveGoogleGotoUrls(input);
-    assert.equal(out[0].url, GOTO("a"));
+    assert.equal(out[0].url, LEFT("a"));
   } finally {
     stub.restore();
   }
 });
 
-test("resolveGoogleGotoUrls: a final URL that is still goto is not adopted", async () => {
+test("resolveGoogleGotoUrls: a redirect that only leads to more gotos is not adopted", async () => {
   const stub = stubFetch(async () => fakeResponse(GOTO("other")));
   try {
     const out = await resolveGoogleGotoUrls([result(GOTO("a"))]);
-    assert.equal(out[0].url, GOTO("a"));
+    assert.equal(out[0].url, LEFT("a"));
   } finally {
     stub.restore();
+  }
+});
+
+// Recurrence: following the link loaded the target page, which often took longer
+// than the time allowed, so most results kept their opaque address.
+test("resolveGoogleGotoUrls: reads the target from the redirect without visiting it", async () => {
+  const stub = stubFetch(async (url, init) => {
+    assert.equal(init.redirect, "manual");
+    return fakeResponse(
+      url.startsWith("https://google.com/") ? url.replace("//", "//www.") : FINAL,
+    );
+  });
+  try {
+    const bare = GOTO("a").replace("www.", "");
+    const out = await resolveGoogleGotoUrls([result(bare)]);
+    assert.equal(out[0].url, FINAL);
+    assert.deepEqual(stub.calls.map((c) => c.url), [bare, GOTO("a")]);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("resolveGoogleGotoUrls: a page without a redirect, or an odd target, keeps the goto URL", async () => {
+  for (const answer of [undefined, "javascript:alert(1)"]) {
+    const stub = stubFetch(async () => fakeResponse(answer));
+    try {
+      const out = await resolveGoogleGotoUrls([result(GOTO("a"))]);
+      assert.equal(out[0].url, LEFT("a"));
+    } finally {
+      stub.restore();
+    }
   }
 });
 
@@ -109,7 +140,7 @@ test("resolveGoogleGotoUrls: expired deadline means no fetch at all", async () =
     const input = [result(GOTO("a"))];
     const out = await resolveGoogleGotoUrls(input, { deadlineAt: Date.now() - 1 });
     assert.equal(stub.calls.length, 0);
-    assert.equal(out, input);
+    assert.deepEqual(out, [result(LEFT("a"))]);
   } finally {
     stub.restore();
   }
@@ -135,5 +166,18 @@ test("googleSearchWithDependencies: broker results are canonicalized end-to-end"
     stub.restore();
     if (prev === undefined) delete process.env.PI_WEBAIO_CDP_BROKER;
     else process.env.PI_WEBAIO_CDP_BROKER = prev;
+  }
+});
+
+// Recurrence prevented: Google's check became the address of a result, ranked before the unopened links.
+test("resolveGoogleGotoUrls: Google's own check is not a result's address", async () => {
+  for (const check of ["https://www.google.com/sorry/index?continue=x", "https://consent.google.com/ml?continue=x"]) {
+    const stub = stubFetch(async () => fakeResponse(check));
+    try {
+      const out = await resolveGoogleGotoUrls([result(GOTO("a"))]);
+      assert.equal(out[0].url, LEFT("a"), check);
+    } finally {
+      stub.restore();
+    }
   }
 });

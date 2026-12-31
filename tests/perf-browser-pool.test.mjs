@@ -25,7 +25,11 @@ import {
 	closeSharedBrowserPool,
 	fetchWithPlaywright,
 	getPlaywrightTimeouts,
+	resolveBrowserPool,
+	smartFetch,
 } from "../src/fetch.ts";
+import { endBrowsers } from "../src/browser-lifetime.ts";
+import { recordDomainFailure, recordDomainSuccess } from "../src/strategy-memory.ts";
 import { BrowserPool } from "../src/browser-pool.ts";
 
 // ─── Accessor identity + laziness (offline) ─────────────────────────
@@ -111,6 +115,7 @@ function fakePooledPage() {
 			calls.gotoOptions.push(opts);
 			return Promise.resolve({ status: () => 200 });
 		},
+		url: () => "https://93.184.216.34/moved",
 		// Clean HTML → waitForBotProtectionToClear returns immediately.
 		content() {
 			return Promise.resolve("<html><body><h1>ok</h1></body></html>");
@@ -175,7 +180,9 @@ test("fetchWithPlaywright: installs the per-page SSRF redirect guard on a pooled
 	};
 
 	// Public IP literal → passes validateUrlForSsrf with no DNS lookup.
-	const html = await fetchWithPlaywright("http://93.184.216.34/", fakePool);
+	const out = { status: 0 };
+	const html = await fetchWithPlaywright("http://93.184.216.34/", fakePool, undefined, undefined, out);
+	assert.deepEqual(out, { status: 200, url: "https://93.184.216.34/moved" }, "says where the browser ended");
 
 	assert.ok(html && html.includes("ok"), "pooled render returns the page HTML");
 	assert.ok(
@@ -237,5 +244,32 @@ test("BrowserPool: warm acquire is far faster than cold launch (Playwright-gated
 		);
 	} finally {
 		await pool.drain();
+	}
+});
+
+// Recurrence prevented: a prefetch still running when the CLI had finished could open the shared
+// browser again and keep the program from ever exiting. Keep last: retiring lasts for the process.
+test("endBrowsers: closes the browser, and later fetches do not share one", async () => {
+	delete process.env.PI_WEBAIO_SHARED_BROWSER_POOL;
+	const pool = getSharedBrowserPool();
+	assert.equal(resolveBrowserPool({}), pool);
+	await endBrowsers();
+	assert.equal(pool.closed, true);
+	assert.equal(resolveBrowserPool({}), undefined);
+	const own = new BrowserPool();
+	assert.equal(resolveBrowserPool({ browserPool: own }), own);
+});
+
+// Recurrence prevented: a page a browser had been redirected to was reported under the address asked for.
+test("smartFetch: a page from a browser has the address the browser ended on", async () => {
+	const url = "http://93.184.216.34/";
+	recordDomainSuccess("93.184.216.34", "browser");
+	try {
+		const res = await smartFetch(url, {
+			browserPool: { acquirePage: async () => ({ page: fakePooledPage(), release() {} }) },
+		});
+		assert.equal(res.url, "https://93.184.216.34/moved");
+	} finally {
+		recordDomainFailure("93.184.216.34", "browser");
 	}
 });

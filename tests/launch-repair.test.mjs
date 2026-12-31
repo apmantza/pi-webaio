@@ -32,7 +32,9 @@
 
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -58,13 +60,13 @@ async function loadModules() {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Spawn a bounded dummy child (a plain node timer, no Chrome). */
-function spawnDummy(embedProfile) {
+function spawnDummy(embedProfile, ...args) {
 	// `--user-data-dir` as a real argv entry makes node exit 9 (bad option);
 	// embedding the path in the -e script text puts it in the cmdline instead.
 	const script = embedProfile
 		? `const p = ${JSON.stringify(embedProfile)}; setTimeout(() => {}, 8000)`
 		: "setTimeout(() => {}, 8000)";
-	return spawn(process.execPath, ["-e", script], { stdio: "ignore" });
+	return spawn(process.execPath, ["-e", script, ...args], { stdio: "ignore" });
 }
 
 function cleanupPidFile() {
@@ -111,10 +113,27 @@ test("isRunning returns false for a dead tracked pid", async () => {
 	}
 });
 
+// Recurrence prevented: a recorded pid that the system had since given to another program got that program stopped.
+test("isRunning leaves an unrelated program with the recorded pid alone", async () => {
+	if (!isLinux) return;
+	const { launch } = await loadModules();
+	const child = spawnDummy();
+	try {
+		await sleep(300);
+		writeFileSync(launch._pidFile, `${child.pid}\n`, "utf8");
+		assert.equal(launch.isRunning(), false);
+		await sleep(200);
+		assert.equal(child.signalCode ?? child.exitCode, null, "still running");
+	} finally {
+		child.kill("SIGKILL");
+		cleanupPidFile();
+	}
+});
+
 test("isRunning reaps an alive pid from a FOREIGN profile dir", async () => {
 	if (!isLinux) return; // reap depends on cmdlineOf; validated on Linux
 	const { launch } = await loadModules();
-	const child = spawnDummy();
+	const child = spawnDummy(undefined, "--", "--remote-debugging-port=9222");
 	try {
 		// The dummy's cmdline has no --user-data-dir with our profile: foreign.
 		await sleep(300); // let /proc/<pid>/cmdline materialize
@@ -332,5 +351,27 @@ test("repair failure is swallowed — the fail-closed error still surfaces", asy
 		);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+// Recurrence prevented: clearing port 9222 killed the first process with that port open, which was the MCP server connected to it.
+test("the pid on a port is its listener, and only a debugging Chrome there is ours to stop", async () => {
+	const { getPortPid, ghostChromePid } = await import("../bin/launch.mjs");
+	const listen = () => {
+		const code = "const s=require('net').createServer(()=>{}).listen(0,'127.0.0.1',()=>console.log(s.address().port))";
+		return spawn(process.execPath, ["-e", code], { stdio: ["ignore", "pipe", "inherit"] });
+	};
+	const portOf = (child) => new Promise((resolve) => child.stdout.once("data", (d) => resolve(Number(d))));
+	const server = listen();
+	const port = await portOf(server);
+	const client = connect(port, "127.0.0.1");
+	client.on("error", () => {});
+	try {
+		await once(client, "connect");
+		assert.equal(getPortPid(port), server.pid, "not this process, its client");
+		assert.equal(ghostChromePid(port), null, "some other program");
+	} finally {
+		client.destroy();
+		server.kill();
 	}
 });

@@ -21,7 +21,11 @@ import { isIP } from "node:net";
 // which sit at different depths relative to extractors/.
 import { STEALTH_SCRIPT } from "#stealth-script";
 import { detectBotBlock, detectLoginRedirect } from "./bot-detection.ts";
-import { BrowserPool } from "./browser-pool.ts";
+import { browsersEnded } from "./browser-lifetime.ts";
+import {
+	closeSharedBrowserPool,
+	getSharedBrowserPool,
+} from "./browser-pool.ts";
 import {
 	fastSsrfBlock,
 	scanForSecrets,
@@ -500,9 +504,9 @@ export async function fetchWithPlaywright(
 	 * (`page.goto()` → `response.status()`, or 0 when there was no response).
 	 * Lets the caller distinguish a soft-block 404 that a real browser receives
 	 * as 200 (see smartFetch's Rung 1c) from a genuine 404 — which also 404s in
-	 * the browser. Existing callers leave this unset.
+	 * the browser. `url` is the address the browser ended on.
 	 */
-	statusOut?: { status: number },
+	statusOut?: { status: number; url?: string },
 	/** Caller-supplied whole-fallback budget; defaults to 30 seconds. */
 	requestTimeoutMs?: number,
 ): Promise<string | null> {
@@ -557,6 +561,7 @@ export async function fetchWithPlaywright(
 			const html = await waitForBotProtectionToClear(pooled.page, {
 				timeoutMs: requireTime().botWaitTimeoutMs,
 			});
+			if (statusOut) statusOut.url = pooled.page.url?.();
 			await injectCookiesFromPlaywright(
 				pooled.page,
 				url,
@@ -607,6 +612,7 @@ export async function fetchWithPlaywright(
 				const html = await waitForBotProtectionToClear(page, {
 					timeoutMs: requireTime().botWaitTimeoutMs,
 				});
+				if (statusOut) statusOut.url = page.url?.();
 				await injectCookiesFromPlaywright(
 					page,
 					url,
@@ -667,51 +673,23 @@ export async function fetchWithPlaywright(
 // pool with PI_WEBAIO_SHARED_BROWSER_POOL=0. An explicit options.browserPool
 // always wins over the shared pool.
 
-let _sharedPool: BrowserPool | null = null;
-
-/**
- * Return the process-level shared BrowserPool, creating it lazily on first
- * call. Identity is stable across calls. Constructing the pool does NOT launch
- * a browser — that happens on the first acquirePage().
- */
-export function getSharedBrowserPool(): BrowserPool {
-	if (!_sharedPool) {
-		// A single shared browser is plenty for single-fetch escalations; the
-		// pool recycles it after maxPagesPerBrowser navigations.
-		_sharedPool = new BrowserPool({ maxBrowsers: 1 });
-	}
-	return _sharedPool;
-}
+// The pool itself lives in browser-pool.ts, so a host can close it at shutdown
+// without loading the fetch stack.
+export { closeSharedBrowserPool, getSharedBrowserPool };
 
 /**
  * Resolve the pool a fetch should render through: an explicit
  * options.browserPool wins; otherwise the shared process-level pool, unless
- * disabled via PI_WEBAIO_SHARED_BROWSER_POOL=0 (in which case undefined →
- * fetchWithPlaywright uses its per-request pinned launch).
+ * disabled via PI_WEBAIO_SHARED_BROWSER_POOL=0 or retired by a program that is
+ * ending (in which case undefined → fetchWithPlaywright uses its per-request
+ * pinned launch, which closes itself).
  */
-function resolveBrowserPool(options: FetchOpts): FetchOpts["browserPool"] {
+export function resolveBrowserPool(options: FetchOpts): FetchOpts["browserPool"] {
 	if (options.browserPool) return options.browserPool;
 	if (process.env.PI_WEBAIO_SHARED_BROWSER_POOL === "0") return undefined;
+	if (browsersEnded()) return undefined;
 	return getSharedBrowserPool();
 }
-
-/**
- * Cleanup hook: drain the shared pool (close its browsers) so a long-lived
- * host process doesn't leak browser instances. Safe to call repeatedly; resets
- * the singleton so the next escalation lazily creates a fresh pool.
- */
-export async function closeSharedBrowserPool(): Promise<void> {
-	const pool = _sharedPool;
-	_sharedPool = null;
-	if (pool) await pool.drain();
-}
-
-// Best-effort cleanup on process exit. exit handlers are synchronous so the
-// async drain() can only be fired-and-forgotten here — closeSharedBrowserPool()
-// is the reliable hook for callers that can await it.
-process.once("exit", () => {
-	if (_sharedPool) _sharedPool.drain().catch(() => {});
-});
 
 // ─── Response body reader (byte-budget capped) ─────────────────────
 
@@ -1162,19 +1140,20 @@ export async function smartFetch(
 	// ── Rung 2 fast-path: skip straight to browser if memory says so ──
 	// Only when we have a remembered "browser" strategy and are not re-probing.
 	if (!disableFallbacks && rememberedStrategy === "browser") {
+		const pwOut: { status: number; url?: string } = { status: 0 };
 		const pwHtml = await fetchWithPlaywright(
 			url,
 			browserPool,
 			options.wreqSession,
 			cookieKey,
-			undefined,
+			pwOut,
 			options.timeoutMs,
 		);
 		if (pwHtml) {
 			recordDomainSuccess(domain, "browser");
 			return {
 				text: pwHtml,
-				url,
+				url: pwOut.url ?? url,
 				status: 200,
 				headers: { get: () => "text/html" } as {
 					get(name: string): string | null;
@@ -1210,19 +1189,20 @@ export async function smartFetch(
 		}
 
 		// ── Rung 2: Playwright browser fallback ───────────────────────────
+		const pwOut: { status: number; url?: string } = { status: 0 };
 		const pwHtml = await fetchWithPlaywright(
 			url,
 			browserPool,
 			options.wreqSession,
 			cookieKey,
-			undefined,
+			pwOut,
 			options.timeoutMs,
 		);
 		if (pwHtml) {
 			recordDomainSuccess(domain, "browser");
 			return {
 				text: pwHtml,
-				url,
+				url: pwOut.url ?? url,
 				status: 200,
 				headers: { get: () => "text/html" } as {
 					get(name: string): string | null;
@@ -1251,26 +1231,26 @@ export async function smartFetch(
 		process.env.PI_WEBAIO_404_BROWSER_ESCALATION !== "0"
 	) {
 		recordDomainFailure(domain, "plain");
-		const statusOut = { status: 0 };
+		const pwOut: { status: number; url?: string } = { status: 0 };
 		const pwHtml = await fetchWithPlaywright(
 			url,
 			browserPool,
 			options.wreqSession,
 			cookieKey,
-			statusOut,
+			pwOut,
 			options.timeoutMs,
 		);
 		const resolved = isSoftBlock404Resolved(
 			res.status,
-			statusOut.status,
+			pwOut.status,
 			!!pwHtml,
 		);
 		if (resolved && pwHtml) {
 			recordDomainSuccess(domain, "browser");
 			return {
 				text: pwHtml,
-				url,
-				status: statusOut.status,
+				url: pwOut.url ?? url,
+				status: pwOut.status,
 				headers: { get: () => "text/html" } as {
 					get(name: string): string | null;
 					has?(name: string): boolean;
@@ -1405,20 +1385,20 @@ export async function smartFetch(
 
 		// All wreq profiles blocked; record wreq failure and try playwright
 		recordDomainFailure(domain, "wreq");
-		const pwStatusOut = { status: 0 };
+		const pwOut: { status: number; url?: string } = { status: 0 };
 		const pwHtml = await fetchWithPlaywright(
 			url,
 			browserPool,
 			options.wreqSession,
 			cookieKey,
-			pwStatusOut,
+			pwOut,
 			options.timeoutMs,
 		);
 		if (pwHtml) {
 			recordDomainSuccess(domain, "browser");
 			return {
 				text: pwHtml,
-				url,
+				url: pwOut.url ?? url,
 				status: 200,
 				headers: { get: () => "text/html" } as {
 					get(name: string): string | null;
@@ -1431,8 +1411,8 @@ export async function smartFetch(
 		}
 		ladderAttempts.push({
 			profile: "playwright",
-			...(pwStatusOut.status
-				? { status: pwStatusOut.status }
+			...(pwOut.status
+				? { status: pwOut.status }
 				: { error: "blocked" }),
 		});
 

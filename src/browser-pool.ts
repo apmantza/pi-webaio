@@ -12,6 +12,7 @@
  * - Pre-warming: browsers are launched on first use, not upfront
  */
 
+import { onBrowsersClose } from "./browser-lifetime.ts";
 import { debug } from "./debug.ts";
 
 // ─── Types ───────────────────────────────────────────────────────────
@@ -447,3 +448,37 @@ export class BrowserPool {
 		}
 	}
 }
+
+// ─── Shared process-level pool ───────────────────────────────────────
+//
+// Single fetches share one warm browser; src/fetch.ts says why. Its process and
+// pipes keep Node running, so whoever owns the process must close it.
+
+let _sharedPool: BrowserPool | null = null;
+
+/**
+ * Return the process-level shared BrowserPool, creating it lazily on first
+ * call. Identity is stable across calls. Constructing the pool does NOT launch
+ * a browser — that happens on the first acquirePage().
+ */
+export function getSharedBrowserPool(): BrowserPool {
+	// A single shared browser is plenty for single-fetch escalations; the
+	// pool recycles it after maxPagesPerBrowser navigations.
+	_sharedPool ??= new BrowserPool({ maxBrowsers: 1 });
+	return _sharedPool;
+}
+
+/** Close the shared pool's browser. The next call for the pool starts a new one. */
+export async function closeSharedBrowserPool(): Promise<void> {
+	const pool = _sharedPool;
+	_sharedPool = null;
+	await pool?.drain();
+}
+
+onBrowsersClose(closeSharedBrowserPool);
+
+// Best-effort cleanup on process exit: exit handlers are synchronous, so the
+// drain can only be started here, not awaited.
+process.once("exit", () => {
+	closeSharedBrowserPool().catch(() => {});
+});

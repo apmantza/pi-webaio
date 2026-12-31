@@ -16,6 +16,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 
 import { initRuntime, isTool, listTools, runToolFull, type ToolInfo } from "./sdk.ts";
+import { endBrowsers } from "./browser-lifetime.ts";
 import { redactSecrets } from "./redact.ts";
 import { installCrashGuard } from "./crash-guard.ts";
 
@@ -193,6 +194,15 @@ export async function startMcpServer(): Promise<void> {
 				],
 			};
 		}
+	});
+
+	// The transport does not notice that its client left. Closing the server
+	// cancels the calls still running; a warm browser would keep the process up.
+	server.onclose = () => {
+		void endBrowsers();
+	};
+	process.stdin.once("end", () => {
+		server.close().catch(() => {});
 	});
 
 	const transport = new StdioServerTransport();

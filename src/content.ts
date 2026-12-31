@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { parseHTML } from "linkedom";
 import { Readability } from "@mozilla/readability";
 import { Defuddle } from "defuddle/node";
-import { detectBotBlock } from "./bot-detection.ts";
+import { detectBotBlock, GOOGLE_LINK_CHECK } from "./bot-detection.ts";
+import type { BotBlockResult } from "./bot-detection.ts";
 import { extractDataIslands } from "./data-islands.ts";
 import { throwIfAborted } from "./call-context.ts";
 import { smartFetch, fetchWithPlaywright, fetchBuffer } from "./fetch.ts";
@@ -29,7 +30,11 @@ import { detectPromptInjection, applyInjectionAction } from "./injection.ts";
 import { sanitizeDocument } from "./sanitizer.ts";
 import { debug } from "./debug.ts";
 import { compressHtml } from "./html-compress.ts";
-import { extractClientSideRedirect } from "./client-redirect.ts";
+import {
+	extractClientSideRedirect,
+	isGoogleCheckUrl,
+	isGoogleRedirectUrl,
+} from "./client-redirect.ts";
 import {
 	binarySignature,
 	cleanText,
@@ -1324,18 +1329,42 @@ export function serveStaleIfAvailable(
 	};
 }
 
+/** Google kept the reader instead of opening the link. */
+function stoppedByGoogle(finalUrl: string): boolean {
+	return isGoogleRedirectUrl(finalUrl) || isGoogleCheckUrl(finalUrl);
+}
+
+function blockedResult(url: string, block: BotBlockResult): PullResult {
+	return {
+		ok: false,
+		url,
+		error: `Blocked (${block.blockerType}, ${Math.round(block.confidence * 100)}% confidence) — ${block.message}`,
+		errorInfo: {
+			message: block.message ?? "",
+			code: "blocked",
+			phase: "loading",
+			retryable: block.retryable,
+		},
+	};
+}
+
 async function pullPage(
 	url: string,
 	opts?: FetchOpts,
 	_redirectCount = 0,
 	htmlOverride?: string,
 	deps: PipelineDeps = runtimePipelineDeps,
+	/** Where the browser that gave `htmlOverride` ended. */
+	renderedUrl?: string,
 ): Promise<PullResult> {
 	let redirectNotice: string | undefined;
 
 	if (htmlOverride !== undefined) {
 		const text = htmlOverride;
-		const finalUrl = url;
+		const finalUrl = renderedUrl ?? url;
+		if (renderedUrl && stoppedByGoogle(renderedUrl)) {
+			return blockedResult(url, GOOGLE_LINK_CHECK);
+		}
 
 		const redirected = await maybeFollowClientRedirect(
 			text,
@@ -1762,7 +1791,9 @@ async function pullPageEnhancedInner(
 				}
 			}
 
-			const botCheck = detectBotBlock(result.content);
+			const botCheck = stoppedByGoogle(result.url ?? url)
+				? GOOGLE_LINK_CHECK
+				: detectBotBlock(result.content);
 			if (botCheck.blocked) {
 				if (mode === "auto" && botCheck.retryable) {
 					const fallbackBrowsers = ["firefox_147", "safari_26", "edge_145"];
@@ -1781,16 +1812,24 @@ async function pullPageEnhancedInner(
 							}
 						}
 					}
+					const rendered: { status: number; url?: string } = { status: 0 };
 					const pwHtml = await deps.fetchWithPlaywright(
 						url,
 						opts?.browserPool,
 						opts?.wreqSession,
 						undefined,
-						undefined,
+						rendered,
 						opts?.timeoutMs,
 					);
 					if (pwHtml) {
-						const pwResult = await pullPage(url, opts, _redirectCount, pwHtml, deps);
+						const pwResult = await pullPage(
+							url,
+							opts,
+							_redirectCount,
+							pwHtml,
+							deps,
+							rendered.url ?? url,
+						);
 						if (pwResult.ok && pwResult.content) {
 							const pwBotCheck = detectBotBlock(pwResult.content);
 							if (!pwBotCheck.blocked) {
@@ -1799,17 +1838,7 @@ async function pullPageEnhancedInner(
 						}
 					}
 				}
-				return {
-					ok: false,
-					url,
-					error: `Blocked (${botCheck.blockerType}, ${Math.round(botCheck.confidence * 100)}% confidence) — ${botCheck.message}`,
-					errorInfo: {
-						message: botCheck.message,
-						code: "blocked",
-						phase: "loading",
-						retryable: botCheck.retryable,
-					},
-				};
+				return blockedResult(url, botCheck);
 			}
 
 			if (result.content.length < 5000) {
@@ -1827,16 +1856,24 @@ async function pullPageEnhancedInner(
 	}
 
 	if (mode === "browser") {
+		const rendered: { status: number; url?: string } = { status: 0 };
 		const pwHtml = await deps.fetchWithPlaywright(
 			url,
 			opts?.browserPool,
 			undefined,
 			undefined,
-			undefined,
+			rendered,
 			opts?.timeoutMs,
 		);
 		if (pwHtml) {
-			return pullPage(url, opts, _redirectCount, pwHtml, deps);
+			return pullPage(
+				url,
+				opts,
+				_redirectCount,
+				pwHtml,
+				deps,
+				rendered.url ?? url,
+			);
 		}
 		const pwInfo: FetchErrorInfo = {
 			message: "Playwright browser rendering failed",

@@ -690,6 +690,12 @@ test("pagination honors the deadline floor and never starts a page it cannot fin
 	assert.equal(navigations, 0, "no paginated navigation near deadline");
 });
 
+// Recurrence prevented: dates and labels came back in the machine's language.
+test("Google is asked for English pages", async () => {
+	const { canonicalGoogleSearchUrl } = await import("../bin/google-cdp-broker.mjs");
+	assert.equal(new URL(canonicalGoogleSearchUrl("test", 20)).searchParams.get("hl"), "en");
+});
+
 test("isGoogleSearchLocation accepts paginated start offsets with constant num", async () => {
 	// The module's location check is used by verifyCdpLocation: Google may
 	// rewrite start while keeping num — the check must still pass for the

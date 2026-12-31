@@ -12,6 +12,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createServer } from "node:net";
 
 import {
 	triggerPrefetch,
@@ -193,4 +194,29 @@ test("prefetch: negative number resolves to 0 (disabled)", () => {
 
 test("prefetch: 0 resolves to 0 (disabled)", () => {
 	assert.strictEqual(resolvePrefetchCount(0), 0);
+});
+
+// Recurrence prevented: a server that never answered kept a finished program running for minutes,
+// because the time limit was never handed to the fetch.
+test("a prefetch stops at its time limit", { timeout: 20_000 }, async (t) => {
+	const sockets = new Set();
+	const silent = createServer((socket) => sockets.add(socket.on("error", () => {})));
+	await new Promise((resolve) => silent.listen(0, "127.0.0.1", resolve));
+	const ranges = process.env.WEBAIO_SSRF_ALLOW_RANGES;
+	process.env.WEBAIO_SSRF_ALLOW_RANGES = "127.0.0.0/8";
+	const realSetTimeout = globalThis.setTimeout;
+	t.mock.method(globalThis, "setTimeout", (fn, ms, ...rest) =>
+		realSetTimeout(fn, ms === PREFETCH_TIMEOUT_MS ? 400 : ms, ...rest),
+	);
+	try {
+		const started = Date.now();
+		await triggerPrefetch([`https://127.0.0.1:${silent.address().port}/`]);
+		assert.ok(sockets.size > 0, "the server was asked");
+		assert.ok(Date.now() - started < 5_000, `took ${Date.now() - started} ms`);
+	} finally {
+		if (ranges === undefined) delete process.env.WEBAIO_SSRF_ALLOW_RANGES;
+		else process.env.WEBAIO_SSRF_ALLOW_RANGES = ranges;
+		for (const socket of sockets) socket.destroy();
+		silent.close();
+	}
 });

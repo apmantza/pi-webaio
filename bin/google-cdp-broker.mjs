@@ -615,6 +615,8 @@ export function canonicalGoogleSearchUrl(query, maxResults, start = 0) {
 		const url = new URL("https://www.google.com/search");
 		url.searchParams.set("q", query);
 		url.searchParams.set("num", String(maxResults));
+		// Without it Google words dates and labels in the machine's language.
+		url.searchParams.set("hl", "en");
 		// Google ignores `num` for logged-out organic SERPs (deprecated) and
 		// renders only the first page of ~8-10 organics. `start` is the only
 		// mechanism that offsets into the full result set — same one Google's

@@ -17,6 +17,8 @@ import {
 	extractDomain,
 	scoreAndRankResults,
 	dropGoogleRedirectDuplicates,
+	isGoogleRedirectUrl,
+	tidySnippet,
 	buildResultBuckets,
 	canonicalizeUrl,
 	buildEngineStatusMap,
@@ -33,7 +35,7 @@ import {
 	googleSearch,
 	cdpAvailable as cdpAvailableGA,
 } from "../google-ai.ts";
-import { searchReddit } from "../verticals/reddit_search.ts";
+import { redditPostLine, searchReddit } from "../verticals/reddit_search.ts";
 import {
 	runVerticalSearch,
 	renderVerticalSearchResults,
@@ -55,6 +57,9 @@ import {
 	type SearchProviderProgress,
 	type SearchProviderStatus,
 } from "./search-render.ts";
+
+/** The most results one search returns, whatever `max` asks for. */
+const MAX_TOTAL = 25;
 
 // Google result cache — same query+max → same 5 results for 90s
 // Life-depends: repeat "Svelte 5 runes" hits 0ms Google, p50 <2.0s
@@ -728,7 +733,8 @@ export function registerWebsearchTool(
 								snippet: r.snippet,
 								// Google hrefs are usually opaque /goto?url=CAES… redirects;
 								// prefer the SERP <cite> origin so ranking sees the real domain.
-								domain: domainFromGoogleCite(r.cite) ?? extractDomain(r.url),
+								domain: domainFromGoogleCite(r.cite) ??
+									(isGoogleRedirectUrl(r.url) ? "" : extractDomain(r.url)),
 							}));
 							googleStatus = results.length
 								? g.degraded
@@ -803,34 +809,12 @@ export function registerWebsearchTool(
 			if (redditEnabled) {
 				redditPromise = (async () => {
 					try {
-						// Reddit's legacy CDP client shares Chrome with the broker.
-						// Let the broker-owned Google target finish before Reddit
-						// creates/navigates its own target; concurrent browser-level
-						// CDP traffic can otherwise stall Google's 3s lane. Bound this
-						// wait by the public response target, not the 3.5 s safety ceiling,
-						// so Reddit never starts fresh CDP work after the response cut.
-						if (googleEnabled) {
-							await waitForPromiseOrDeadline(googlePromise, responseDeadlineAt);
-						}
-						if (Date.now() >= responseDeadlineAt) {
-							// Not a Reddit timeout: NO request has been made at this point. The
-							// budget went while waiting for the google lane above, which is a
-							// scheduling decision this tool made. `latencyMs: 0` because there was no
-							// Reddit latency to report — the previous value of `responseTargetMs` put
-							// 60ms of measured Reddit work on a lane that made zero requests (#201).
-							redditStatus =
-								"disabled (not attempted: google lane took the budget)";
-							return {
-								source: "reddit" as const,
-								results: [],
-								latencyMs: 0,
-							};
-						}
 						if (chromeReady) {
 							await waitForPromiseOrDeadline(chromeReady, responseDeadlineAt);
 						}
 						if (Date.now() >= responseDeadlineAt) {
-							// Same reasoning: still before the first `searchRedditImpl()` call.
+							// Not a Reddit timeout: no request was made, so there is no Reddit
+							// latency to report either (#201).
 							redditStatus =
 								"disabled (not attempted: Chrome not ready in budget)";
 							return {
@@ -868,7 +852,7 @@ export function registerWebsearchTool(
 						const results = r.results.map((item) => ({
 							title: item.title,
 							url: item.url,
-							snippet: `r/${item.subreddit} · ${item.score} pts · ${item.comments} comments`,
+							snippet: redditPostLine(item),
 							domain: extractDomain(item.url),
 						}));
 						redditStatus = results.length
@@ -1079,7 +1063,7 @@ export function registerWebsearchTool(
 						// even after the lane branches were fixed.
 						redditStatus = redditRequested
 							? `timeout (response budget ${responseTargetMs}ms; hard deadline ${searchDeadlineMs}ms)`
-							: "disabled (not attempted: google lane took the budget)";
+							: "disabled (not attempted: Chrome not ready in budget)";
 				if (!httpResult) {
 					const httpTimeoutOutcomes: EngineOutcome[] = [
 						"ddg",
@@ -1192,9 +1176,17 @@ export function registerWebsearchTool(
 			// Drop Google SERP redirect duplicates: the opaque /goto URL cannot
 			// be canonicalised locally, so the same page arriving via a direct
 			// URL from another engine used to survive as a second result.
-			const merged = dropGoogleRedirectDuplicates(
+			// Google opens few of its wrapped links to a program, so a result with a
+			// real address goes before one without.
+			const distinct = dropGoogleRedirectDuplicates(
 				scored.map((s) => s.result),
 			);
+			const merged = [
+				...distinct.filter((r) => !isGoogleRedirectUrl(r.url)),
+				...distinct.filter((r) => isGoogleRedirectUrl(r.url)),
+			]
+				.slice(0, Math.min(max, MAX_TOTAL))
+				.map((r) => ({ ...r, snippet: tidySnippet(r.snippet) }));
 
 			// Freeze the final providers snapshot: lanes that missed the response
 			// budget must not be captured as frozen "running" spinner frames.
@@ -1215,7 +1207,7 @@ export function registerWebsearchTool(
 
 			const resultDetails = {
 				query,
-				results: merged.slice(0, 25),
+				results: merged,
 				...httpCounts,
 				engineStatus,
 				googleCount: googleResults.length,
@@ -1244,9 +1236,6 @@ export function registerWebsearchTool(
 					...webOutput(query, [], liveProviders, engineStatus),
 				};
 			}
-
-			const MAX_TOTAL = 25;
-			const limited = merged.slice(0, MAX_TOTAL);
 
 			const engineLabel: string[] = [];
 			const httpEngineIds = ["ddg", "brave", "yahoo", "bing"] as const;
@@ -1278,7 +1267,7 @@ export function registerWebsearchTool(
 			// Trigger speculative prefetch of top-N result URLs in the background.
 			// This must happen before building the text so the note is included,
 			// but the actual network I/O is fire-and-forget (non-blocking).
-			const prefetchUrls = limited.slice(0, prefetchCount).map((r) => r.url);
+			const prefetchUrls = merged.slice(0, prefetchCount).map((r) => r.url);
 			if (prefetchUrls.length > 0) {
 				// triggerPrefetch returns a Promise that resolves when all prefetches
 				// finish, but we intentionally do NOT await it. Failures are swallowed
@@ -1306,7 +1295,9 @@ export function registerWebsearchTool(
 			// empty) so a failed engine is distinguishable from a legitimately
 			// empty one instead of silently vanishing from the header (P2).
 			const engineNotes = engineStatus
-				? engineStatusNotes(engineStatus)
+				? engineStatusNotes(engineStatus, {
+						reddit: redditStatus.startsWith("error") ? redditStatus : undefined,
+					})
 						.map((note) => `\n${note}`)
 						.join("")
 				: "";
@@ -1316,22 +1307,22 @@ export function registerWebsearchTool(
 			const text = [
 				`Search results for "${query}" (${engineLabel.join(" + ")})${gogglesNote}`,
 				"",
-				renderSearchResults(limited, { compact }),
-				prefetchNote,
-				googleNote,
-				engineNotes,
-			].join("\n");
+				renderSearchResults(merged, { compact }),
+				prefetchNote + googleNote + engineNotes,
+			]
+				.join("\n")
+				.trimEnd();
 
 			return {
 				content: [{ type: "text", text }],
 				details: {
 					...resultDetails,
-					results: limited,
+					results: merged,
 					prefetchCount: prefetchUrls.length,
 					goggles: goggles?.name,
 					compact,
 				},
-				...webOutput(query, limited, liveProviders, engineStatus),
+				...webOutput(query, merged, liveProviders, engineStatus),
 			};
 		},
 		renderCall(args, theme: Theme) {

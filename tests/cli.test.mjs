@@ -36,11 +36,12 @@ const EXPECTED_TOOLS = [
 ];
 
 /** Run the CLI as a child process; resolve with { code, stdout, stderr }. */
-function runCli(args) {
+function runCli(args, nodeArgs = []) {
 	return new Promise((resolve, reject) => {
 		const binPath = join(ROOT, "bin", "pi-webaio-cli.mjs");
-		const proc = spawn(process.execPath, [binPath, ...args], {
+		const proc = spawn(process.execPath, [...nodeArgs, binPath, ...args], {
 			stdio: ["ignore", "pipe", "pipe"],
+			timeout: 20_000, // a CLI that never exits ends with code null
 			env: { ...process.env },
 		});
 		let stdout = "";
@@ -178,4 +179,47 @@ test("CLI --json prints a structured JSON result", async () => {
 		"text is non-empty",
 	);
 	assert.ok(parsed.details !== undefined, "details present");
+});
+
+// ─── Failed calls and leaving ─────────────────────────────────────────────
+
+// Recurrence prevented: every failed call exited 0, so a script took it for a success.
+test("CLI a failed call exits 1 with its message on stderr", async () => {
+	const args = ["aio-webcontent", "--url", "https://example.com/never-stored"];
+	const plain = await runCli(args);
+	assert.equal(plain.code, 1);
+	assert.equal(plain.stdout, "");
+	assert.match(plain.stderr, /never-stored/);
+
+	const json = await runCli(["--json", ...args]);
+	assert.equal(json.code, 1);
+	const parsed = JSON.parse(json.stdout);
+	assert.equal(parsed.ok, false);
+	assert.equal(typeof parsed.error.code, "string");
+	assert.match(parsed.text, /never-stored/);
+});
+
+// Recurrence prevented: `aio-webpull` finished and the CLI never exited, held open by the warm browser.
+test("CLI exits when a warm browser is still open", async () => {
+	const dir = await buildFixtureCorpus();
+	const { code, stdout } = await runCli(
+		["aio-webquery", "--query", "API", "--dir", dir],
+		["--import", pathToFileURL(join(ROOT, "tests/fixtures/warm-browser.mjs")).href],
+	);
+	assert.equal(code, 0, "exits by itself");
+	assert.match(stdout, /API/);
+});
+
+// Recurrence prevented: a refused address read "Tool error (aio-webpull): [object Object]".
+test("CLI a refused address says why", async () => {
+	const { code, stderr } = await runCli([
+		"aio-webpull",
+		"--url",
+		"http://127.0.0.1:9/",
+		"--mode",
+		"fast",
+	]);
+	assert.equal(code, 1);
+	assert.doesNotMatch(stderr, /\[object/);
+	assert.match(stderr, /127\.0\.0\.1|private|internal|blocked/i);
 });

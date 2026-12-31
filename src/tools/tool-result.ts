@@ -103,6 +103,11 @@ export function runToolCall(name: string, execute: Execute): Execute {
 				);
 			} catch (err) {
 				if (callAborted()) throw new CallAbortedError();
+				// Hosts print a thrown value with `String(err)`, which turns a plain
+				// FetchError into "[object Object]". As an Error it keeps its fields.
+				if (isFetchError(err) && !(err instanceof Error)) {
+					throw Object.assign(new Error(err.message), err);
+				}
 				throw err;
 			}
 		});

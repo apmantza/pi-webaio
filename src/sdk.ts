@@ -253,6 +253,11 @@ export async function callTool<N extends ToolName>(
 }
 
 export { LAZY_TOOL_NAMES };
+/**
+ * Close the browser processes kept between calls. Until then they keep a Node
+ * program running; a later call that needs one starts it again.
+ */
+export { closeBrowsers as closeBrowser } from "./browser-lifetime.ts";
 export type {
 	CallPolicy,
 	ProviderId,

@@ -52,5 +52,11 @@ export default function (pi: ExtensionAPI) {
 	// dependency graph on the synchronous extension import path.
 	registerLazyTools(pi, ensureUserExtractors, cacheReady);
 
+	// Close the browser processes with the session; a later call starts them again.
+	pi.on("session_shutdown", async () => {
+		const { closeBrowsers } = await import("./src/browser-lifetime.ts");
+		await closeBrowsers();
+	});
+
 	recordStartupTiming(factoryStartedAt);
 }

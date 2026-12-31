@@ -14,16 +14,25 @@ import { randomInt } from "crypto";
 import { STEALTH_SCRIPT } from "#stealth-script";
 
 /** Page navigation timeout */
-const CDP_NAV_TIMEOUT_MS = 30_000;
 /** Max wait for Reddit JS to hydrate */
 const CDP_HYDRATE_TIMEOUT_MS = 25_000;
+const POLL_INTERVAL_MS = 100;
+/** How long a finished page may stay without posts before it counts as empty. */
+const NO_POSTS_SETTLE_MS = 3_000;
+/** The longest wait for a check page to clear by itself. */
+const BLOCKED_SETTLE_MS = 5_000;
+/** How long the number of posts must stay the same: more may still be arriving. */
+const POSTS_SETTLE_MS = 300;
+/** The number of posts, or -1 while the page is not ready to say. */
+const POSTS_ON_PAGE = `document.readyState === 'loading' ? -1 : document.querySelectorAll('[data-testid="sdui-post-unit"], [data-testid="search-post-unit"]').length || (document.readyState === 'complete' ? 0 : -1)`;
 
 interface RedditSearchResult {
 	title: string;
 	url: string;
 	subreddit: string;
-	score: number;
-	comments: number;
+	/** Absent when the page did not say. */
+	score?: number;
+	comments?: number;
 	author: string;
 }
 
@@ -96,6 +105,14 @@ function buildSearchExtractor(): string {
       var results = [];
       var units = document.querySelectorAll('[data-testid="sdui-post-unit"], [data-testid="search-post-unit"]');
       
+      // The text is filled in later by the page's scripts, and shortened ("1.2K").
+      function readCounts(unit) {
+        var row = unit.querySelector('[data-testid="search-counter-row"]');
+        return Array.from(row ? row.querySelectorAll('faceplate-number') : []).map(function(n) {
+          var value = parseInt(n.getAttribute('number'), 10);
+          return isNaN(value) ? undefined : value;
+        });
+      }
       for (var i = 0; i < units.length; i++) {
         var unit = units[i];
         var tracker = unit.querySelector('search-telemetry-tracker[data-faceplate-tracking-context]');
@@ -114,21 +131,15 @@ function buildSearchExtractor(): string {
             if (titleEl) url = titleEl.getAttribute('href') || '';
             if (url && !url.startsWith('http')) url = 'https://www.reddit.com' + url;
             
-            var score = 0, comments = 0;
-            var counter = unit.querySelector('[data-testid="search-counter-row"]');
-            if (counter) {
-              var nums = counter.querySelectorAll('faceplate-number');
-              if (nums.length >= 1) score = parseInt((nums[0].textContent || '').trim()) || 0;
-              if (nums.length >= 2) comments = parseInt((nums[1].textContent || '').trim()) || 0;
-            }
+            var counts = readCounts(unit);
             
             if (title && url) {
               results.push({
                 title: title,
                 url: url,
                 subreddit: (subreddit.name || '').replace(/^r\//, ''),
-                score: score,
-                comments: comments,
+                score: counts[0],
+                comments: counts[1],
                 author: (profile.name || '').replace(/^u\//, '')
               });
               continue;
@@ -145,21 +156,15 @@ function buildSearchExtractor(): string {
         var subredditEl = unit.querySelector('[data-testid="search-subreddit-desc-text"]');
         var subreddit = subredditEl ? subredditEl.textContent.trim().split('\n')[0].trim() : '';
         
-        var counter = unit.querySelector('[data-testid="search-counter-row"]');
-        var score = 0, comments = 0;
-        if (counter) {
-          var nums = counter.querySelectorAll('faceplate-number');
-          if (nums.length >= 1) score = parseInt((nums[0].textContent || '').trim()) || 0;
-          if (nums.length >= 2) comments = parseInt((nums[1].textContent || '').trim()) || 0;
-        }
+        var counts = readCounts(unit);
         
         if (title && url) {
           results.push({
             title: title,
             url: url,
             subreddit: subreddit,
-            score: score,
-            comments: comments,
+            score: counts[0],
+            comments: counts[1],
             author: ''
           });
         }
@@ -168,6 +173,17 @@ function buildSearchExtractor(): string {
       return JSON.stringify(results);
     })()
   `;
+}
+
+/** `r/node · 274 points · 71 comments`, leaving out what the page did not say. */
+export function redditPostLine(post: RedditSearchResult): string {
+	return [
+		post.subreddit && `r/${post.subreddit}`,
+		post.score !== undefined && `${post.score} points`,
+		post.comments !== undefined && `${post.comments} comments`,
+	]
+		.filter(Boolean)
+		.join(" · ");
 }
 
 export function isRedditBlocked(value: unknown): boolean {
@@ -353,51 +369,69 @@ export async function searchReddit(
 			).catch(() => {});
 		}
 
-		// Navigate to Reddit search. Cancel the competing event wait on every
-		// navigation exit, including a failed Page.navigate command.
 		const searchUrl = `https://www.reddit.com/search?q=${encodeURIComponent(query)}&sort=relevance`;
 		if (redditDeadlineExpired(options))
 			return redditTimeoutResult(query, startTime);
-		const loadEvent = cdp.waitForEvent(
-			"Page.loadEventFired",
-			redditRemainingMs(options, CDP_NAV_TIMEOUT_MS),
+		const navResult = await sendBounded(
+			cdp,
+			options,
+			"Page.navigate",
+			{ url: searchUrl },
+			sessionId,
 		);
-		try {
-			const navResult = await sendBounded(
-				cdp,
-				options,
-				"Page.navigate",
-				{ url: searchUrl },
-				sessionId,
-			);
-			if (navResult.errorText)
-				throw new Error(`Navigation failed: ${navResult.errorText}`);
-			await loadEvent.promise;
-		} finally {
-			loadEvent.cancel();
-		}
+		if (navResult.errorText)
+			throw new Error(`Navigation failed: ${navResult.errorText}`);
 
-		// Wait for Reddit JS to hydrate + render results, but never beyond the
-		// caller's public response target (#97). If Google used most of the budget,
-		// Reddit degrades to an explicit timeout instead of lingering in the
-		// background after aio-websearch has already returned.
-		const POLL_INTERVAL = 1_000;
+		// Reddit sends the posts with the page (measured at 0.7-1.0 s), well before
+		// the load event, so look for them rather than wait for it: in a normal
+		// search this lane has under 3 s in all (#97). A finished page that still
+		// shows no post is empty or blocked.
 		const pollDeadline =
 			Date.now() + redditRemainingMs(options, CDP_HYDRATE_TIMEOUT_MS);
+		let found = 0;
+		let blockedNow = false;
+		// When the page last changed: another count, a check page come or gone.
+		let steadyAt: number | undefined;
 		while (Date.now() < pollDeadline && !redditDeadlineExpired(options)) {
-			const countRaw = await sendBounded(
+			const answer = await sendBounded(
 				cdp,
 				options,
 				"Runtime.evaluate",
 				{
-					expression: `document.querySelectorAll('[data-testid="sdui-post-unit"], [data-testid="search-post-unit"]').length`,
+					expression: POSTS_ON_PAGE,
 					returnByValue: true,
 				},
 				sessionId,
 			);
-			const postCount = parseInt(countRaw.result.value, 10) || 0;
-			if (postCount > 0) break;
-			await new Promise((r) => setTimeout(r, POLL_INTERVAL));
+			const posts = parseInt(answer.result.value, 10);
+			if (posts !== found) steadyAt = undefined;
+			found = posts;
+			if (posts > 0) {
+				steadyAt ??= Date.now();
+				if (Date.now() - steadyAt >= POSTS_SETTLE_MS) break;
+				// Too late to wait: what is there is the answer.
+				if (pollDeadline - Date.now() < 2 * POSTS_SETTLE_MS) break;
+			}
+			if (posts === 0) {
+				const blocked = await sendBounded(
+					cdp,
+					options,
+					"Runtime.evaluate",
+					{ expression: buildBlockReason(), returnByValue: true },
+					sessionId,
+				);
+				const isBlocked = redditBlockReason(blocked.result.value) !== "";
+				if (isBlocked !== blockedNow) steadyAt = undefined;
+				blockedNow = isBlocked;
+				steadyAt ??= Date.now();
+				// Some checks clear by themselves, so wait, but leave time to name the
+				// block: running out of it would report a timeout.
+				const settleMs = isBlocked
+					? Math.min(BLOCKED_SETTLE_MS, (pollDeadline - steadyAt) / 2)
+					: NO_POSTS_SETTLE_MS;
+				if (Date.now() - steadyAt >= settleMs) break;
+			}
+			await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
 		}
 
 		if (redditDeadlineExpired(options))
@@ -410,7 +444,9 @@ export async function searchReddit(
 			{ expression: buildBlockReason(), returnByValue: true },
 			sessionId,
 		);
-		const blockReason = redditBlockReason(blocked.result.value);
+		// A page with posts is no block, whatever words its posts use.
+		const blockReason =
+			found > 0 ? "" : redditBlockReason(blocked.result.value);
 		if (blockReason) {
 			return {
 				ok: false,

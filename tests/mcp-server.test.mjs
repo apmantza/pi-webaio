@@ -89,7 +89,7 @@ function spawnMcpServer(env = {}) {
 		try { proc.kill(); } catch { /* ignore */ }
 	}
 
-	return { request, notify, notifications, kill };
+	return { proc, request, notify, notifications, kill };
 }
 
 // ─── Shared handshake ─────────────────────────────────────────────────────
@@ -355,4 +355,68 @@ test("MCP server sends typed results only when asked to", async () => {
 	assert.ok(typed.tools.every((tool) => tool.outputSchema?.type === "object"));
 	assert.equal(typed.ok.structuredContent.ok, false);
 	assert.equal(typeof typed.ok.structuredContent.error.code, "string");
+});
+
+// Recurrence prevented: a server whose client had left kept running (43 s and counting) behind a warm browser.
+test("MCP server exits when its client leaves, even with a warm browser", async () => {
+	const proc = spawn(
+		process.execPath,
+		[
+			"--import",
+			pathToFileURL(join(ROOT, "tests/fixtures/warm-browser.mjs")).href,
+			join(ROOT, "bin", "pi-webaio-mcp.mjs"),
+		],
+		{ stdio: ["pipe", "pipe", "inherit"], timeout: 20_000 },
+	);
+	const exited = new Promise((resolve) =>
+		proc.on("exit", (code, signal) => resolve({ code, signal })),
+	);
+	proc.stdin.write(
+		`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" })}\n`,
+	);
+	await new Promise((resolve) => proc.stdout.once("data", resolve));
+	proc.stdin.end();
+	assert.deepEqual(await exited, { code: 0, signal: null });
+});
+
+// Recurrence prevented: a refused address read "[object Object]".
+test("MCP server says why an address was refused", () =>
+	withServer({}, async (server) => {
+		const response = await server.request("tools/call", {
+			name: "aio-webpull",
+			arguments: { url: "http://127.0.0.1:9/", mode: "fast" },
+		});
+		assert.equal(response.result.isError, true);
+		assert.doesNotMatch(response.result.content[0].text, /\[object/);
+		assert.match(response.result.content[0].text, /127\.0\.0\.1|private|internal|blocked/i);
+	}));
+
+// Recurrence prevented: a call in progress went on working for a client that had left.
+test("MCP server stops a running call and exits when its client leaves", async () => {
+	const opened = Promise.withResolvers();
+	const hanging = createServer((socket) => {
+		opened.resolve();
+		socket.on("error", () => {});
+		socket.on("data", () => {});
+	});
+	await new Promise((done) => hanging.listen(0, "127.0.0.1", done));
+	const client = spawnMcpServer({ WEBAIO_SSRF_ALLOW_RANGES: "127.0.0.0/8" });
+	try {
+		await doHandshake(client);
+		client
+			.request("tools/call", {
+				name: "aio-webfetch",
+				arguments: { url: `https://127.0.0.1:${hanging.address().port}/`, mode: "fast" },
+			})
+			.catch(() => {});
+		await opened.promise;
+		const at = Date.now();
+		const exited = new Promise((resolve) => client.proc.on("exit", resolve));
+		client.proc.stdin.end();
+		assert.equal(await exited, 0);
+		assert.ok(Date.now() - at < 5000, `took ${Date.now() - at} ms`);
+	} finally {
+		client.kill();
+		hanging.close();
+	}
 });

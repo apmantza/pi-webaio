@@ -36,7 +36,7 @@ test("#97: every lane actually runs, and the merge is real", async () => {
 	const execute = tool({ ...deps, ...TIGHT }).execute;
 	const r = await sample(execute, {
 		n: 8,
-		args: { google: true, reddit: true },
+		args: { google: true, reddit: true, max: 25 },
 		queryPrefix: "orchestration-cost",
 	});
 	assert.equal(calls.http, 8, "the HTTP lane must actually run, or the sample measures nothing");

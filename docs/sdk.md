@@ -46,6 +46,11 @@ below it stop. Chrome's start is shared between calls, so it finishes if one of 
 `aio-webpull` also reports the pages it saved, and the next pull resumes; if it was starting a browser, it
 ends when that start does.
 
+## Letting your program end
+
+A fetch that needed a browser keeps it open for the next call, and an open browser keeps Node running. Call
+`await closeBrowser()` (also exported here) when you are done.
+
 ## Provider keys held by the host
 
 By default the tools read TinyFish, FireCrawl, Parallel and Brave keys from this machine. A host that

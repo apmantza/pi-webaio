@@ -4,6 +4,7 @@
 import { parseHTML } from "linkedom";
 import { throwIfAborted } from "./call-context.ts";
 import { smartFetch } from "./fetch.ts";
+import { createFetchError } from "./tools/fetch-error.ts";
 import { runInBatches } from "./tools/utils.ts";
 import type { FetchOpts } from "./types.ts";
 
@@ -616,8 +617,14 @@ async function discoverInner(
 		throw new Error(`Unsupported discovery URL scheme: ${original.protocol}`);
 
 	const r = await smartFetch(baseUrl, opts);
-	if (!r || r.status >= 400)
-		throw new Error(`HTTP ${r?.status ?? "unknown"}: ${baseUrl}`);
+	if (!r) {
+		throw createFetchError(
+			"connect_error",
+			`Could not reach ${baseUrl}: the server gave no usable answer after retries (connection, certificate or login problem).`,
+			{ url: baseUrl, phase: "connecting" },
+		);
+	}
+	if (r.status >= 400) throw new Error(`HTTP ${r.status}: ${baseUrl}`);
 
 	// A malformed response URL must not crash discovery — fall back to the
 	// validated base URL's own components.

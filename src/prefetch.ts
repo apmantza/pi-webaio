@@ -7,10 +7,11 @@
 //   - Always fire-and-forget; never blocks or delays search response.
 //   - Small concurrency cap (MAX_PREFETCH_CONCURRENCY) to stay polite.
 //   - Per-URL timeout via AbortController so slow pages don't linger.
-//   - Timers/handles are unref'd so prefetch never keeps the process alive.
+//   - A program that is ending waits for a running fetch until that timeout.
 //   - Failures are silently swallowed.
 //   - URLs already fresh in the session cache are skipped.
 
+import { runInCallContext } from "./call-context.ts";
 import { pullPageEnhanced } from "./content.ts";
 import { getStoredContent, storeContent } from "./session-store.ts";
 import { frontmatter } from "./tools/utils.ts";
@@ -40,11 +41,11 @@ async function prefetchUrl(url: string): Promise<void> {
 
 	const ac = new AbortController();
 	const timer = setTimeout(() => ac.abort(), PREFETCH_TIMEOUT_MS);
-	// Don't let the timer keep the process alive.
-	timer.unref?.();
 
 	try {
-		const result = await pullPageEnhanced(url, { mode: "auto" });
+		const result = await runInCallContext({ signal: ac.signal }, () =>
+			pullPageEnhanced(url, { mode: "auto" }),
+		);
 		if (!result.ok || !result.content) return;
 
 		storeContent(result.url ?? url, result.title, frontmatter(result.title ?? url, result.url ?? url, {

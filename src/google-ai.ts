@@ -16,6 +16,8 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve as resolvePathname } from "node:path";
 import { pathToFileURL } from "node:url";
+import { browsersEnded, onBrowsersClose } from "./browser-lifetime.ts";
+import { isGoogleCheckUrl, isGoogleRedirectUrl } from "./client-redirect.ts";
 import { debug } from "./debug.ts";
 import {
 	redactBrokerEnvelopeFields,
@@ -120,16 +122,12 @@ export interface GoogleSearchOutput {
 	degraded?: boolean;
 }
 
-/** True for Google `/goto`|`/url` redirect wrappers (parity with search.ts isGoogleRedirectUrl). */
-export function isGoogleGotoUrl(url: string): boolean {
-	try {
-		const u = new URL(url);
-		const host = u.hostname.toLowerCase();
-		if (host !== "google.com" && !host.endsWith(".google.com")) return false;
-		return u.pathname === "/goto" || u.pathname === "/url";
-	} catch {
-		return false;
-	}
+/** A wrapped link opens just as well without its long session id. */
+function withoutSessionId(url: string): string {
+	if (!isGoogleRedirectUrl(url)) return url;
+	const u = new URL(url);
+	u.searchParams.delete("gsessionid");
+	return u.href;
 }
 
 export interface ResolveGoogleGotoOptions {
@@ -142,16 +140,17 @@ export interface ResolveGoogleGotoOptions {
 
 /**
  * Resolve opaque `/goto?url=CAES…` result URLs to their canonical
- * destinations (issue #237). A GET with redirect-follow lands on the
- * target when Google serves a redirect (probed live 2026-12-14: pi.dev
- * and youtube.com resolved; HEAD never does — it returns another /goto).
+ * destinations (issue #237). Google answers a GET with a redirect that names
+ * the target (HEAD only names another /goto), so the target is read from the
+ * header and never visited: that takes ~70 ms a link where loading the page
+ * took 200-800 ms and often ran out of time, leaving most links opaque.
  * Some gotos instead return a 200 JS interstitial with no Location and
  * no target URL in the body (the CAES token is opaque binary, no local
- * decode), detected here by the still-goto final URL. Bounded: batched
+ * decode); measured 2026-12-31, Google resolves about two per results page
+ * and answers the rest that way, to a browser too. Bounded: batched
  * concurrency, per-request timeout, whole-pass deadline. Any failure
  * keeps the original URL — cite-based domain derivation and
  * dropGoogleRedirectDuplicates remain the fallback for unresolved hits.
- * The body is cancelled immediately — only the final URL matters.
  */
 export async function resolveGoogleGotoUrls(
 	results: GoogleSearchResult[],
@@ -159,11 +158,11 @@ export async function resolveGoogleGotoUrls(
 ): Promise<GoogleSearchResult[]> {
 	const gotoUrls = [
 		...new Set(
-			results.filter((r) => isGoogleGotoUrl(r.url)).map((r) => r.url),
+			results.filter((r) => isGoogleRedirectUrl(r.url)).map((r) => r.url),
 		),
 	];
 	if (gotoUrls.length === 0) return results;
-	const concurrency = Math.max(1, options.concurrency ?? 4);
+	const concurrency = Math.max(1, options.concurrency ?? 10);
 	const resolveOne = async (url: string): Promise<string> => {
 		const remaining =
 			options.deadlineAt === undefined
@@ -178,13 +177,24 @@ export async function resolveGoogleGotoUrls(
 				? AbortSignal.any([options.signal, timeoutSignal])
 				: timeoutSignal;
 		try {
-			const res = await fetch(url, {
-				method: "GET",
-				redirect: "follow",
-				signal,
-			});
-			await res.body?.cancel().catch(() => {});
-			return res.url && !isGoogleGotoUrl(res.url) ? res.url : url;
+			let next = url;
+			// google.com first redirects to www.google.com, still a /goto.
+			for (let hop = 0; hop < 3; hop++) {
+				const res = await fetch(next, {
+					method: "GET",
+					redirect: "manual",
+					signal,
+				});
+				await res.body?.cancel().catch(() => {});
+				const location = res.headers.get("location");
+				if (!location) return url;
+				const target = new URL(location, next);
+				if (!/^https?:$/.test(target.protocol)) return url;
+				if (isGoogleCheckUrl(target.href)) return url;
+				if (!isGoogleRedirectUrl(target.href)) return target.href;
+				next = target.href;
+			}
+			return url;
 		} catch {
 			return url;
 		}
@@ -195,16 +205,10 @@ export async function resolveGoogleGotoUrls(
 		const finals = await Promise.all(batch.map(resolveOne));
 		batch.forEach((u, j) => resolved.set(u, finals[j]!));
 	}
-	let changed = false;
-	const mapped = results.map((r) => {
-		const finalUrl = resolved.get(r.url);
-		if (finalUrl && finalUrl !== r.url) {
-			changed = true;
-			return { ...r, url: finalUrl };
-		}
-		return r;
-	});
-	return changed ? mapped : results;
+	return results.map((r) => ({
+		...r,
+		url: withoutSessionId(resolved.get(r.url) ?? r.url),
+	}));
 }
 
 export interface ChromeStatus {
@@ -653,7 +657,7 @@ function brokerEnabled(): boolean {
 	// Opt out to the legacy CDP path with PI_WEBAIO_CDP_BROKER=0. Any other
 	// value (including unset or empty) keeps the broker default — only the
 	// literal "0" disables it.
-	return process.env.PI_WEBAIO_CDP_BROKER !== "0";
+	return process.env.PI_WEBAIO_CDP_BROKER !== "0" && !browsersEnded();
 }
 
 export function isBrokerInfrastructureError(error: unknown): boolean {
@@ -2193,6 +2197,8 @@ export function closeGoogleBroker(
 	return awaitCloseForCaller(sharedClosePromise);
 }
 
+onBrowsersClose(() => closeGoogleBroker());
+
 async function acquireGoogleChildSlot(
 	options: { signal?: AbortSignal; deadlineAt?: number } = {},
 ): Promise<() => void> {
@@ -2267,6 +2273,10 @@ async function runNodeChild(
 		signal: options.signal,
 		deadlineAt,
 	});
+	if (browsersEnded()) {
+		release();
+		throw new Error("The program is ending; no further browser work is started");
+	}
 	return new Promise((resolve, reject) => {
 		const proc = spawn(process.execPath, args, {
 			stdio: ["ignore", "pipe", "pipe"],

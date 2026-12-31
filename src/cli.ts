@@ -1,7 +1,7 @@
 /**
  * pi-webaio CLI — the third surface of the SDK runtime.
  *
- * The CLI is a thin argv parser over runTool() from src/sdk.ts — the exact
+ * The CLI is a thin argv parser over callTool() from src/sdk.ts — the exact
  * business logic the pi extension and MCP server run (no forking). Tool
  * modules load lazily on first call, and initRuntime() warms the session
  * caches and user-defined verticals, matching the pi extension's startup.
@@ -20,10 +20,12 @@
  *     pi-webaio-cli aio-webfetch --url https://example.com --format markdown
  *   A flag with no value becomes true (e.g. --compact).
  *
- * Exit codes: 0 success, 1 tool error, 2 usage/argument error.
+ * Exit codes: 0 success, 1 tool error, 2 usage/argument error. A failed call
+ * prints its message on stderr; with --json, stdout still gets the JSON, with
+ * `ok: false` and `error { code, message, retryable }`.
  */
-import { isTool, listTools, runTool } from "./sdk.ts";
-import { InvalidArgumentsError } from "./tools/tool-result.ts";
+import { endBrowsers } from "./browser-lifetime.ts";
+import { callTool, isTool, listTools } from "./sdk.ts";
 
 /** A JSON value — the shape the SDK's tool params accept. */
 type JsonValue =
@@ -173,21 +175,25 @@ export async function main(argv: string[]): Promise<number> {
 		return 2;
 	}
 	try {
-		const result = await runTool(cmd, params);
+		const { text, result, details } = await callTool(cmd, params as never);
+		const error = result.ok ? undefined : result.error;
 		if (jsonMode) {
 			process.stdout.write(
 				JSON.stringify(
-					{ tool: cmd, text: result.text, details: result.details },
+					{ tool: cmd, ok: result.ok, error, text, details },
 					null,
 					2,
 				) + "\n",
 			);
+		} else if (result.ok) {
+			process.stdout.write(text + "\n");
 		} else {
-			process.stdout.write(result.text + "\n");
+			process.stderr.write(`Tool error (${cmd}): ${text}\n`);
 		}
-		return 0;
-	} catch (err) {
-		process.stderr.write(`Tool error (${cmd}): ${errMessage(err)}\n`);
-		return err instanceof InvalidArgumentsError ? 2 : 1;
+		if (result.ok) return 0;
+		return error?.code === "invalid_option" ? 2 : 1;
+	} finally {
+		// A warm browser would keep this process running.
+		await endBrowsers();
 	}
 }
