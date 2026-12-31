@@ -3,6 +3,7 @@
 // with engine health tracking, caching, dedup and cross-engine scoring.
 
 import { parseHTML } from "linkedom";
+import { resolveBraveConfigKey } from "./config.ts";
 import { smartFetch } from "./fetch.ts";
 import { storeSearchResults, getCachedSearch } from "./session-store.ts";
 import {
@@ -19,6 +20,7 @@ import type {
 import { computeGogglesBonus, type GogglesProfile } from "./goggles.ts";
 import { createBM25Scorer } from "./bm25.ts";
 import { debug } from "./debug.ts";
+import { decodeXmlEntities } from "./verticals/arxiv.ts";
 
 // ─── Engine health tracking ────────────────────────────────────────
 
@@ -453,6 +455,53 @@ export function parseBraveResults(html: string): SearchResult[] {
 	}
 
 	return results;
+}
+
+/** Parse a Brave Search API response (`web.results`); malformed entries are skipped. */
+export function parseBraveApiResults(json: string): SearchResult[] {
+	let items: unknown;
+	try {
+		items = JSON.parse(json)?.web?.results;
+	} catch {
+		debug("search", "brave API returned malformed JSON");
+	}
+	if (!Array.isArray(items)) return [];
+
+	const text = (value: unknown) =>
+		typeof value === "string" ? decodeXmlEntities(value).trim() : "";
+	return items
+		.map((r) => {
+			const url = typeof r?.url === "string" ? r.url : "";
+			return {
+				title: text(r?.title),
+				url,
+				snippet: text(r?.description),
+				domain: extractDomain(url),
+			};
+		})
+		.filter((r) => r.title && r.url);
+}
+
+/**
+ * The Brave engine: the Search API when a key is configured, otherwise the
+ * public results page. A failing API call is reported, not retried as a scrape,
+ * so a bad key or used-up credit stays visible.
+ */
+function braveEngine(encodedQuery: string) {
+	const apiKey = resolveBraveConfigKey();
+	if (!apiKey) {
+		return {
+			id: "brave" as const,
+			url: `https://search.brave.com/search?q=${encodedQuery}`,
+			parser: parseBraveResults,
+		};
+	}
+	return {
+		id: "brave" as const,
+		url: `https://api.search.brave.com/res/v1/web/search?q=${encodedQuery}&count=20&result_filter=web&text_decorations=false`,
+		headers: { Accept: "application/json", "X-Subscription-Token": apiKey },
+		parser: parseBraveApiResults,
+	};
 }
 
 // ─── Source-type classification (issue #61) ────────────────────────
@@ -1278,17 +1327,18 @@ export async function searchWeb(
 		"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
 	};
 
-	const enginesBase = [
+	const enginesBase: Array<{
+		id: "ddg" | "brave" | "yahoo" | "bing";
+		url: string;
+		headers?: Record<string, string>;
+		parser: (body: string) => SearchResult[];
+	}> = [
 		{
 			id: "ddg" as const,
 			url: `https://html.duckduckgo.com/html/?q=${encoded}`,
 			parser: parseDuckDuckGoResults,
 		},
-		{
-			id: "brave" as const,
-			url: `https://search.brave.com/search?q=${encoded}`,
-			parser: parseBraveResults,
-		},
+		braveEngine(encoded),
 		{
 			id: "yahoo" as const,
 			url: `https://search.yahoo.com/search?p=${encoded}&region=us&lang=en`,
@@ -1330,7 +1380,7 @@ export async function searchWeb(
 			deadlineHandle.unref?.();
 		});
 		const attempt = fetchFn(engine.url, {
-			headers: commonHeaders,
+			headers: { ...commonHeaders, ...engine.headers },
 			// Search probes favor freshness and bounded orchestration over transport
 			// persistence: a 429/5xx should surface as that engine's status within the
 			// response budget, not keep retrying after the public tool has returned.

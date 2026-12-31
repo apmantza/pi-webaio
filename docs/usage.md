@@ -24,7 +24,7 @@ Scout URLs with minimal tokens — one line per result, no snippet:
 Use aio-websearch to find the Vite docs (compact: true)
 ```
 
-TinyFish, FireCrawl, and Parallel run automatically as parallel bonus providers (FireCrawl needs no key; TinyFish and Parallel need `TINYFISH_API_KEY` / `PARALLEL_API_KEY` in `~/.piwebaio/config` or `~/.piwebaio/.env`). (FireCrawl needs no key; TinyFish needs `TINYFISH_API_KEY` in `~/.piwebaio/config` or `~/.piwebaio/.env`). For fetching a specific URL through one of them instead of the normal pipeline, pass a flag:
+TinyFish, FireCrawl, and Parallel run automatically as parallel bonus providers (FireCrawl needs no key; TinyFish and Parallel need `TINYFISH_API_KEY` / `PARALLEL_API_KEY` in `~/.piwebaio/config` or `~/.piwebaio/.env`). (FireCrawl needs no key; TinyFish needs `TINYFISH_API_KEY` in `~/.piwebaio/config` or `~/.piwebaio/.env`). Brave works without a key; to use the Brave Search API instead of its public results page, set `brave.apiKey` in `~/.piwebaio/config` or `BRAVE_API_KEY` in `~/.piwebaio/.env`. For fetching a specific URL through one of them instead of the normal pipeline, pass a flag:
 
 ```
 Use aio-webfetch with firecrawl: true to download https://example.com/page

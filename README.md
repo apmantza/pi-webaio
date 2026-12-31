@@ -38,7 +38,12 @@ without API keys.
 - Search: unlimited free search results
 - Fetch: `tinyfish: true` on `aio-webfetch` — delegates to TinyFish Fetch API
 
-Both providers run in parallel with the HTTP engines during search.
+**Brave Search API** (optional, paid with monthly free credit; key as `brave.apiKey` in
+`~/.piwebaio/config` or `BRAVE_API_KEY` in `~/.piwebaio/.env`):
+
+- Search: with a key, the Brave engine uses the official API instead of the public results page
+
+FireCrawl and TinyFish run in parallel with the HTTP engines during search.
 For fetch, the recommended chain is FireCrawl → TinyFish → normal pipeline.
 
 Google Search uses the local CDP broker by default (faster cold start, tighter

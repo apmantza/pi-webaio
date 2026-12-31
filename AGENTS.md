@@ -25,7 +25,7 @@ pi-webaio/
 │   ├── tinyfish.ts           ← TinyFish Search & Fetch API client (API key) (v1.0.2)
 │   ├── firecrawl.ts          ← FireCrawl Keyless search/scrape client (v2 API, no key needed) (v1.0.2)
 │   ├── parallel.ts           ← Parallel Search & Extract API client (x-api-key auth) (v1.0.6)
-│   ├── config.ts             ← TinyFish / FireCrawl / Parallel API key resolution (trust boundary: user config dir + env only, never project-local files; guarded by tests/config-trust.test.mjs)
+│   ├── config.ts             ← TinyFish / FireCrawl / Parallel / Brave API key resolution (trust boundary: user config dir + env only, never project-local files; guarded by tests/config-trust.test.mjs)
 │   ├── search.ts             ← HTTP search (DDG, Brave, Yahoo, Bing) + engine health, caching, dedup, source-type ranking, goggles
 │   ├── discovery.ts          ← Sitemap parsing, nav link extraction, crawling (fan-out capped)
 │   ├── bot-detection.ts      ← Structured bot-block detection (Cloudflare, Anubis, etc.)
