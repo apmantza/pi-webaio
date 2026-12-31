@@ -11,8 +11,6 @@
 
 // ─── Types ───────────────────────────────────────────────────────────
 
-import { matchGlob } from "./glob.ts";
-
 /** Fetcher mode matching the values used in the main fetch pipeline. */
 type RouteScrapeMode = "fast" | "fingerprint" | "browser" | "auto";
 
@@ -32,6 +30,25 @@ export interface RouteMatch {
 	browser?: string;
 	os?: string;
 	matchedRoute: Route | null;
+}
+
+/**
+ * `*` (or a run of them) stands for any characters, `/` included; all else is
+ * literal, and the pattern covers the whole path. No RegExp is built from it, so a
+ * pattern cannot backtrack.
+ */
+function matchGlob(pattern: string, path: string): boolean {
+	const pieces = pattern.split("*");
+	const first = pieces.shift()!;
+	const last = pieces.pop()!;
+	if (!path.startsWith(first)) return false;
+	let at = first.length;
+	for (const piece of pieces) {
+		const found = path.indexOf(piece, at);
+		if (found < 0) return false;
+		at = found + piece.length;
+	}
+	return path.length - last.length >= at && path.endsWith(last);
 }
 
 // ─── Router ─────────────────────────────────────────────────────────
@@ -81,8 +98,7 @@ export class SessionRouter {
 				const regexBody = pattern.slice(1, -1);
 				// Bound the body so a pathological route cannot build a
 				// pathological regex (opengrep ReDoS hardening); route patterns
-				// are config inputs but the guard is cheap and mirrors the glob
-				// path's 4096 cap in matchGlob below.
+				// are config inputs but the guard is cheap.
 				if (regexBody.length > 4096) return false;
 				// Explicit `/regex/` routes are a documented local-config feature;
 				// the body is capped and run against one URL pathname, not remote input.
@@ -96,11 +112,6 @@ export class SessionRouter {
 
 		// Glob-like pattern with wildcards
 		if (pattern.includes("*")) {
-			// Bound the pattern so a pathological route cannot build a
-			// pathological regex (opengrep ReDoS hardening); route patterns are
-			// config inputs but the guard is cheap.
-			if (pattern.length > 4096) return false;
-			// Route globs historically treat any `*` run as `.*` (crosses `/`).
 			return matchGlob(pattern, urlPath);
 		}
 

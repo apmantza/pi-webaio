@@ -35,7 +35,6 @@ pi-webaio/
 │   ├── request-queue.ts      ← Persistent disk-backed queue with checkpoint/resume
 │   ├── browser-pool.ts       ← Reusable Playwright browser instance pool
 │   ├── session-router.ts     ← Multi-fetcher URL routing (pattern → mode/extractor)
-│   ├── adaptive-selector.ts  ← Structural DOM fingerprinting for element relocation
 │   ├── paywall.ts            ← Paywall bypass engine — detection, strategy chain, bot UA fetch, archive.org fetch, Playwright block_js (v0.4.1)
 │   ├── paywall-sites.ts      ← Top-50+ paywall site strategy catalog (v0.4.1)
 │   ├── chunker.ts            ← RAG chunking — paragraph-bounded markdown chunks with optional overlap (v0.5.0)
@@ -55,7 +54,7 @@ pi-webaio/
 │   ├── redact.ts             ← Output secret redaction — masks credentials in error messages and TUI previews (v0.7.3)
 │   ├── session-store.ts      ← Content cache + search context store (disk-backed), relatedness-gated summary bridging
 │   ├── token-count.ts        ← CJK-aware token estimation
-│   ├── content.ts            ← Extraction pipeline (vertical → GitHub → binary → JSON → local-first RSC/Readability/defuddle, lazy Jina fallback) + lifecycle hooks
+│   ├── content.ts            ← Extraction pipeline (vertical → GitHub → binary → JSON → local-first RSC/Readability/defuddle, lazy Jina fallback)
 │   ├── content-diff.ts       ← Section-level diff between cached and fresh page versions (v0.7.0)
 │   ├── http-validators.ts    ← Conditional requests via stored ETag/Last-Modified with 304 handling (v0.7.0)
 │   ├── github-pipeline.ts    ← Full GitHub URL handling (repo/tree/blob/issue/PR/actions run/actions logs/check log/security alert)
@@ -76,7 +75,6 @@ pi-webaio/
 │   ├── crash-guard.ts        ← Last-resort process guard (unhandledRejection/uncaughtException): bounded records, never exits (#125)
 │   ├── chrome-profile.ts     ← CDP Chrome profile dir resolver — opt-in PI_WEBAIO_CHROME_PROFILE_DIR override, fail-closed validation (#127)
 │   ├── webquery-index.ts     ← BM25 index builder/loader for the aio-webpull corpus (v0.7.0)
-│   ├── hooks.ts              ← User lifecycle hooks (afterFetch/afterExtract) loaded from ~/.pi/agent/webaio/hooks/ (v0.7.2)
 │   ├── mcp-server.ts         ← MCP stdio server adapter exposing all 8 tools to non-pi clients (v0.7.0)
 │   ├── types.ts              ← Shared types (PullResult, FetchOpts, FetchErrorInfo, ScrapeMode)
 │   ├── verticals/            ← 22 built-in API-first extractors + user loader
@@ -153,7 +151,7 @@ pi-webaio/
 
 - Searches DuckDuckGo, Brave, Yahoo, and Bing plus Google and Reddit CDP companions when Chrome is available; TinyFish (API key) and FireCrawl Keyless (no key) run as parallel bonus providers
 - Google uses headless Chrome via CDP (auto-launched)
-- ~2.9s response target with a 7-second hard cap — returns whatever is ready
+- ~2.9s response target with a 3.5-second hard cap — returns whatever is ready
 - 10-minute cache (persisted to disk)
 - Parameters: `query` (string), `max` (number, default 8), `google` (boolean, default true), `reddit` (boolean, default false), `compact` (boolean), `goggles` (optional rerank preset/rules), `prefetch` (opt-in speculative cache warm of top hits)
 - Returns deduplicated, cross-engine-scored results with title, URL, snippet, domain, sources, and a per-result `sourceType` (official-docs, repo, academic, maintainer-blog, website, community, news, social)
@@ -235,9 +233,8 @@ pi-webaio/
 - **Request queue**: persistent checkpoint/resume via `resume` param (default: auto-detect). Survives crashes and resumes mid-pull from last checkpoint. Re-pulling a completed site reports "0 new pages (N already completed …)" instead of a bare "Pulled 0 pages" (v0.7.3).
 - **Session router**: route different URL patterns to different fetcher modes/extractors via `routes` param. Supports substring, glob (`*/docs/*`), and regex patterns. First match wins.
 - **Browser pool**: when mode is `browser` or `auto`, Playwright instances are pooled and reused across pages (saves ~2-3s overhead per page). Auto-recycles after 50 navigations.
-- **Adaptive selectors**: `adaptive` flag enables structural fingerprinting — remembers element position to survive site redesigns.
 - **Opt-in paywall bypass** (v0.4.1) — `bypass: true` runs the per-domain strategy chain on every page in the pull. Curated top-50 sites (NYT, WSJ, FT, etc.) get tuned strategies; unknown sites use the generic chain (`archive` → `ua:googlebot` → `block_js`).
-- Parameters: `resume`, `routes`, `adaptive` (v0.4.0+), `bypass` (v0.4.1+)
+- Parameters: `resume`, `routes` (v0.4.0+), `bypass` (v0.4.1+)
 
 ### 7. `aio-webquery`
 
@@ -332,7 +329,6 @@ pi-webaio/
 | `src/strategy-memory.ts` | Per-domain memory of which fetch-ladder rung worked, LRU-capped (500) with 7-day expiry and periodic cheaper-strategy re-probe (v0.7.0). |
 | `src/prefetch.ts` | Opt-in speculative prefetch of top search hits into the content cache (v0.7.0). |
 | `src/http-validators.ts` + `src/content-diff.ts` | Conditional requests via stored ETag/Last-Modified with 304 handling, plus section-level diff for the `diff` parameter (v0.7.0). |
-| `src/hooks.ts` | User lifecycle hooks (`afterFetch`/`afterExtract`) loaded from `~/.pi/agent/webaio/hooks/`; throwing hooks are logged and skipped, never failing the fetch (v0.7.2). |
 | `src/mcp-server.ts` | MCP stdio adapter exposing all eight tools to non-pi clients (v0.7.0). |
 | `src/redact.ts` | Output secret redaction — masks Authorization headers, JWTs, private-key blocks, password-in-URL userinfo, and entropy-guarded key-value credentials in error messages and TUI previews. Additive to the pre-flight blocker (v0.7.3). |
 | `src/source-trust.ts` | Source trust-tier + evidence-quality grading — `classifySourceProfile()` maps the existing `sourceType` to trust tiers (authoritative/credible/mixed/community) and emits caveats (community-only, low-diversity, bot-check, possible-conflict) plus diversity metrics; `research.ts` `rankSources()` gains an opt-in `trustBoost` (default off). Feeds the planned F1 research loop (post-0.7.3, unreleased). |
@@ -355,7 +351,6 @@ pi-webaio/
 | `src/request-queue.ts`    | Persistent disk-backed URL queue with checkpoint/resume. Tracks queued/in_progress/completed/failed states. Auto-saves every 5s. Max 3 retries per URL. |
 | `src/browser-pool.ts`     | Reusable Playwright browser pool. Acquire/release lifecycle, auto-recycle after N navigations, crash recovery, configurable max browsers. |
 | `src/session-router.ts`   | URL pattern → fetcher mode routing. Supports substring, glob, and regex patterns. Per-route overrides for mode, extractor, browser, OS. |
-| `src/adaptive-selector.ts` | Structural DOM fingerprinting (tag path, text density, child signatures, attributes, sibling position). Weighted similarity scoring (0-1) with 0.45 threshold. Survives class/ID changes. |
 
 ### New Modules (v0.4.1 — paywall bypass, gh CLI fallback, check log handler)
 
@@ -464,11 +459,10 @@ The bypass flag is **opt-in** — a normal `aio-webfetch(url)` still gets the re
 - **pi peer/runtime floor raised to 0.83**; removed unused `sharp`; scheduled Dependabot updates.
 - **Fixes**: B2 (Wikipedia `[object Object]`), B3 (webresearch per-source guard), B4 (`googleStatus` surfacing), B5 (webquery `dir` resolution), B6 (GitLab over-matching now host-gated), B8 (webpull "0 new pages" headline).
 
-### v0.7.2 — bot-wait loop, SSRF allow-list, lifecycle hooks
+### v0.7.2 — bot-wait loop, SSRF allow-list
 
 - Active bot-protection wait loop in the Playwright fallback (`waitForBotProtectionToClear`).
 - Config-driven SSRF allow-list (`WEBAIO_SSRF_ALLOW_RANGES` CIDRs).
-- User lifecycle hooks (`afterFetch`/`afterExtract`) via `src/hooks.ts`.
 - Fixed `fetch-jina` dynamic-import crash for source-loaded installs.
 
 ### v0.7.1 — aio-webresearch, source ranking, cookie cache, goggles, stance
@@ -519,7 +513,7 @@ TUI result rendering for all tools; phase-aware FetchError system; `format` para
 - `npm run test:webfetch-package` → packs the tarball, installs it into an isolated consumer with peers and Playwright removed, and verifies `pi-webaio/webfetch` loads with no leaked handles and no disk writes
 - `npm run test:mcp` → MCP server tests (standalone, not in test:all)
 - Specialized suites (each `npm run test:<name>`): `new` (new-features, 31), `paywall` (65), `check` (github-check, 35), `render` (render-result, 40), `fetcherror` (fetch-error, 57), `fetchprogress` (9), `hardening` (16), `redact` (21), `ssrf` (ssrf-hardening, 30), `fingerprint` (14), `format` (18), `webfetch-summary` (13), `search-context` (20), `chunker` (31), `prune` (prune-markdown, 25), `github-map` (50), `reddit` (reddit-block, 7), `source-ranking` (16), `webresearch` (26), `stance` (24), `cookie-cache` (25), `title-extraction` (10), `integration` (5), `bench` (bench-harness, 35), `sanitizer` (9 — reader-visibility sanitizer: token/style/attribute-hidden element removal + invisible-char strip through the real `runHtmlPipeline`)
-- Additional suites present in `tests/` (run via test:all or directly): goggles (14), bot-wait (6), ssrf-allowlist (37), lifecycle-hooks (14), webquery (12), strategy-memory
+- Additional suites present in `tests/` (run via test:all or directly): goggles (14), bot-wait (6), ssrf-allowlist (37), webquery (12), strategy-memory
 - **Not wired into `test:all` (they do NOT run in CI today — known gap):** `diff-refetch`, `query-mode`, `revalidation`, `prefetch`, `token-budget`, `user-verticals`. (`cli` and `mcp-server` are wired as their own scripts.) Wiring them is open work — a suite that never runs is not a detector.
 - `npm run test:models` → formal TLA+ state-space checkers (`tla/*.mjs`) for the RequestQueue, BrowserPool, StrategyMemory, CookieCache, and CdpDaemon state machines; also run in CI
 - `npm run diagnose:fingerprint` → opt-in live TLS/SannySoft/CreepJS diagnostics

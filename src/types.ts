@@ -118,7 +118,6 @@ export interface FetchOpts {
 	mode?: ScrapeMode;
 	interactive?: boolean;
 	pruneTokens?: number;
-	adaptive?: boolean;
 	browserPool?: {
 		acquirePage: () => Promise<{ page: any; release: () => void }>;
 	};

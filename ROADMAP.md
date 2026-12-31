@@ -119,9 +119,9 @@ fail-closed guard and non-overridable metadata floor must be preserved.
 | F18 | robots.txt `Crawl-delay` + politeness          | Honor robots.txt `Crawl-delay` in the per-domain throttle; `Retry-After` parsing + exponential backoff with jitter *(DanyPops/web-spider `throttle.ts`)*          | S/M    |
 
 > **inspiration7.md review (competitor study, assessed vs 0.7.1):** its Tier-1/2
-> recommendations — active bot-protection wait loop, user lifecycle hooks
-> (`afterFetch`/`afterExtract`), and the config-driven SSRF CIDR allow-list — all
-> **shipped in 0.7.2** after the study was written. Its curator/result-ranking idea
+> recommendations — active bot-protection wait loop and the config-driven SSRF CIDR allow-list — both
+> **shipped in 0.7.2** after the study was written. (User lifecycle hooks shipped too,
+> but were never loaded and have since been removed.) Its curator/result-ranking idea
 > maps to F2 + F5; Context7/DeepWiki (`@xaccefy/pi-lookup`) maps to F9. The one
 > genuinely new, still-open item is video/frame understanding (added above as F14).
 

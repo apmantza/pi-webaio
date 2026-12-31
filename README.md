@@ -53,7 +53,7 @@ broker **paginates through `?start=10`, `?start=20`, …** (the same mechanism
 Google's own "Next" links use), merging and URL-deduping pages up to `max` until
 the lane is satisfied, the SERP runs out of new organics, or the lane budget is
 exhausted. The Google lane carries a hard 3-second cap measured from when its
-search starts, so it never gates the tool's 7-second overall deadline — even on
+search starts, so it never gates the tool's 3.5-second overall deadline — even on
 a full multi-page pagination. If a page-2+ navigation or extraction fails, the
 lane degrades gracefully to the results it had already collected and annotates
 `googleStatus` accordingly (e.g. `ok (an extra SERP page failed…)`); a total

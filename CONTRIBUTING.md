@@ -34,7 +34,7 @@ We especially want help in these areas:
 - **Anti-bot resilience** — better bot-wall detection, cleaner fallback behavior, safer browser/fingerprint routing, and clearer error messages.
 - **Paywall handling** — site catalog updates, marker detection, strategy ordering, and tests for opt-in bypass behavior.
 - **Extraction quality** — cleaner markdown, better data-island/RSC recovery, PDF/plain-text handling, interactive-element extraction, and prompt-injection warnings.
-- **Discovery and crawling** — sitemap/nav/llms.txt discovery, GitHub repo mapping, resume/checkpoint behavior, and route/adaptive selector improvements.
+- **Discovery and crawling** — sitemap/nav/llms.txt discovery, GitHub repo mapping, resume/checkpoint behavior, and route improvements.
 - **Tests and fixtures** — regression tests for tricky pages, parser fixtures, and platform-specific install/build coverage.
 - **Documentation** — examples, troubleshooting, extractor authoring notes, and clearer user-facing guidance.
 

@@ -261,6 +261,16 @@ return { files: one.files, again: more.succeeded };`,
 		assert.ok((await readdir(to, { recursive: true })).some((name) => name.startsWith("sources")));
 	});
 
+	// The tool drops what is over its six searches without a word, so a call that asks for more is refused.
+	it("take no more sub-questions than it searches", async () => {
+		const ask = (n: number) =>
+			script(`return await tools.webaio__tools__research({ question: "q", subQuestions: ${JSON.stringify(Array.from({ length: n }, (_, i) => `part ${i}`))} });`);
+		const refused = await ask(6);
+		assert.equal(refused.isError, true);
+		assert.match(refused.text, /subQuestions/);
+		assert.deepEqual(asked, []);
+	});
+
 	// `site` once was a directory: a script could search any Markdown on the worker's machine.
 	it("search no folder a script names", async () => {
 		const { text, isError } = await script(

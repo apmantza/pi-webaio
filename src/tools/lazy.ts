@@ -124,7 +124,7 @@ export const lazyTools: LazyTool[] = [
 		label: "Web Search",
 		needsCache: true,
 		description:
-			"Search the web (deduped results with sourceType), or platform index via source: github|reddit|x|grep.app (x partial; grep.app keyless code). ~7s cap — returns whatever is ready. Reddit lane: reddit:true.",
+			"Search the web (deduped results with sourceType), or platform index via source: github|reddit|x|grep.app (x partial; grep.app keyless code). Open web: returns what is ready after 3.5 s. Reddit lane: reddit:true.",
 		promptSnippet: "Search the web, GitHub, Reddit, or X for current information or references",
 		promptGuidelines: [
 			"Use for current/external information.",
@@ -203,7 +203,7 @@ export const lazyTools: LazyTool[] = [
 			proxy: string(
 				"Proxy URL (http/https/socks5).",
 			),
-			cacheTtlSeconds: number("Cache TTL seconds; omit for fresh."),
+			cacheTtlSeconds: number("Seconds aio-webresult keeps the result (default 1 day)."),
 			compile: boolean("Merge batch to one doc."),
 			prune: number(
 				"Soft budget; hard cap: budgetTokens.",
@@ -368,7 +368,7 @@ export const lazyTools: LazyTool[] = [
 		needsUserExtractors: true,
 		needsCache: true,
 		description:
-			"Pull site to local markdown via sitemap/nav/crawl (query: aio-webquery). Advanced: compile/resume/routes/adaptive/bypass.",
+			"Pull site to local markdown via sitemap/nav/crawl (query: aio-webquery). Advanced: compile/resume/routes/bypass.",
 		promptSnippet: "Pull an entire website into local markdown files",
 		promptGuidelines: [
 			"Use aio-webpull to download a whole site/docs collection into local markdown, offline-queryable via aio-webquery.",
@@ -402,9 +402,6 @@ export const lazyTools: LazyTool[] = [
 				routes: array(
 					routeSchema,
 					"Routes (first match).",
-				),
-				adaptive: boolean(
-					"Structural selectors that survive redesigns.",
 				),
 				bypass: boolean(
 					"Paywall bypass chain on every page.",
