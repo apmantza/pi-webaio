@@ -650,15 +650,20 @@ async function extractPDF(
 	try {
 		const PDFParseCtor = await loadPdfParseCtor();
 		const parser = new PDFParseCtor({ data: new Uint8Array(buffer) });
-		await parser.load();
-		const data = await parser.getText();
-		if (!data.text?.trim()) return null;
-		return {
-			ok: true,
-			url,
-			title: new URL(url).pathname.split("/").pop() || "Document",
-			content: `## PDF Content (${data.total} pages)\n\n${data.text}`,
-		};
+		try {
+			await parser.load();
+			const data = await parser.getText();
+			if (!data.text?.trim()) return null;
+			return {
+				ok: true,
+				url,
+				title: new URL(url).pathname.split("/").pop() || "Document",
+				content: `## PDF Content (${data.total} pages)\n\n${data.text}`,
+			};
+		} finally {
+			// Frees the document; a failure here must not lose the text.
+			await parser.destroy().catch(() => {});
+		}
 	} catch {
 		return null;
 	}

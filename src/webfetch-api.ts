@@ -23,6 +23,7 @@ import {
 	sniffContentType,
 } from "./http-text.ts";
 import { redactSecrets } from "./redact.ts";
+import { RETRYABLE_STATUS } from "./retry-policy.ts";
 import {
 	scanForSecrets,
 	validateUrlForSsrf,
@@ -46,7 +47,6 @@ export const DEFAULT_MAX_OUTPUT_CHARS = 50_000;
 export const DEFAULT_MAX_REDIRECTS = 10;
 export const DEFAULT_MAX_RETRIES = 2;
 
-const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
 const SUPPORTED_FORMATS = new Set<StaticWebFetchFormat>([
 	"markdown",

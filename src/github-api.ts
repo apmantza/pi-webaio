@@ -16,6 +16,7 @@ import {
 	throwIfAborted,
 	withCallSignal,
 } from "./call-context.ts";
+import { RETRYABLE_STATUS, retryAfterSeconds } from "./retry-policy.ts";
 import { spawn, spawnSync } from "node:child_process";
 import {
 	DEFAULT_TIMEOUT_MS,
@@ -79,9 +80,10 @@ async function getToken(): Promise<string | undefined> {
 
 // ─── Retry config ──────────────────────────────────────────────────
 
-const RETRYABLE_API_STATUSES = new Set([429, 500, 502, 503, 504]);
 const API_RETRY_INITIAL_MS = 1000;
 const MAX_API_RETRIES = 2;
+/** GitHub can ask for an hour. Past this, the caller hears about it instead. */
+const MAX_API_RETRY_WAIT_SECONDS = 10;
 
 // `gh` child-process output/time bounds — `gh run view --log` can emit many
 // MB and a hung `gh` invocation must not hang the process forever.
@@ -109,8 +111,10 @@ export async function ghFetch<T = unknown>(path: string): Promise<T> {
 	const url = `${API_BASE}${path}`;
 
 	for (let attempt = 0; attempt <= MAX_API_RETRIES; attempt++) {
+		const backoffMs = API_RETRY_INITIAL_MS * 2 ** attempt;
+		let res: Response;
 		try {
-			const res = await fetch(url, {
+			res = await fetch(url, {
 				headers,
 				redirect: "follow",
 				signal: withCallSignal(AbortSignal.timeout(DEFAULT_TIMEOUT_MS)),
@@ -123,45 +127,34 @@ export async function ghFetch<T = unknown>(path: string): Promise<T> {
 				const { text } = await readResponseTextWithProgress(res);
 				return JSON.parse(text) as T;
 			}
-
-			// 429: check Retry-After header for server-specified backoff
-			if (res.status === 429) {
-				const retryAfter = res.headers.get("Retry-After");
-				const delayMs = retryAfter
-					? Number.parseInt(retryAfter, 10) * 1000
-					: API_RETRY_INITIAL_MS * 2 ** attempt;
-				if (attempt < MAX_API_RETRIES) {
-					await abortableDelay(delayMs);
-					continue;
-				}
-			}
-
-			// Other retryable statuses (5xx)
-			if (RETRYABLE_API_STATUSES.has(res.status) && attempt < MAX_API_RETRIES) {
-				const delayMs = API_RETRY_INITIAL_MS * 2 ** attempt;
-				// Drain body before retry to free connection (capped read —
-				// a hung/huge error body must not block forever)
-				await readResponseTextWithProgress(res).catch(() => {});
-				await abortableDelay(delayMs);
-				continue;
-			}
-
-			// Non-retryable — fail immediately
-			const text = await readResponseTextWithProgress(res)
-				.then((r) => r.text)
-				.catch(() => "");
-			throw new Error(`GitHub API ${res.status}: ${text.slice(0, 500)}`);
 		} catch (err: unknown) {
 			throwIfAborted();
 			// Network errors (fetch failed, ECONNRESET, etc.) are retryable
 			if (attempt < MAX_API_RETRIES && isRetryableNetworkError(err)) {
-				const delayMs = API_RETRY_INITIAL_MS * 2 ** attempt;
-				await abortableDelay(delayMs);
+				await abortableDelay(backoffMs);
 				continue;
 			}
 			throw err;
 		}
+
+		// GitHub refused. Judged by status only, outside the `try`: the words of
+		// its error page ("Gateway Timeout") must not pass for a network error.
+		// Reading the body also frees the connection; the read is capped.
+		const text = await readResponseTextWithProgress(res)
+			.then((r) => r.text)
+			.catch(() => "");
+		throwIfAborted();
+		const waitSeconds = retryAfterSeconds(res.headers) ?? 0;
+		if (
+			!RETRYABLE_STATUS.has(res.status) ||
+			attempt >= MAX_API_RETRIES ||
+			waitSeconds > MAX_API_RETRY_WAIT_SECONDS
+		) {
+			throw new Error(`GitHub API ${res.status}: ${text.slice(0, 500)}`);
+		}
+		await abortableDelay(waitSeconds * 1000 || backoffMs);
 	}
+
 
 	// Should never reach here (last attempt throws above)
 	throw new Error("GitHub API: max retries exceeded");

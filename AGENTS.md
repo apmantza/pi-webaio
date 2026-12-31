@@ -6,7 +6,7 @@ Engineering principles: this project follows the project-neutral rules in https:
 
 pi-webaio is an **all-in-one web tools extension** for [pi](https://pi.dev) (the coding agent) that provides search, fetch, crawl, extraction, discovery, storage, compilation, RAG chunking, query-focused answer mode, offline corpus search, single-round research bundles, phase-aware error handling, TUI rendering, and (v0.4.1+) opt-in paywall bypass capabilities via 8 tools: `aio-websearch`, `aio-webfetch`, `aio-webcontent`, `aio-webresult`, `aio-webmap`, `aio-webpull`, `aio-webquery`, and `aio-webresearch`. It's published as `npm:pi-webaio` and installable via `pi install npm:pi-webaio`. The same eight tools are also exposed to non-pi MCP clients (Claude Code, Claude Desktop, etc.) through a stdio MCP server (`bin/pi-webaio-mcp.mjs`, `src/mcp-server.ts`).
 
-**Current version: 1.1.1** — Fence-safe chunking (#216/#218: fenced blocks are atomic units, oversized fences split at line boundaries with close-and-reopen, overlap tails never start inside a fence, and the chunker now shares `prune-markdown`'s `FENCE_OPEN`/`fenceClosePattern` instead of carrying its own grammar), on top of the 1.1.0 budget-model rewrite across `applyTokenBudget` (monotonicity-by-superset #206, footer quotes the caller's budget #211, prose-at-every-budget #189, closed-fence trim #190), fence-aware MDX-tag stripping (#212), `aio-webmap` repo-map overhaul (one exclusion list shared by clone and API #200, symlink parity #197, directory entries #191, honest coverage labels #193/#195), Context7 + DeepWiki verticals (21 built-in extractors), multi-source **cited** answer mode (`urls`+`query`), outline mode + frugal default preview, opt-in AI summarization, compact search, per-engine search status/latency + ~4.5s deadline, Google-lane 3s cap, shared warm browser pool, lazy Jina extraction, CSS-cruft stripping (incl. `@media`) + heading-detection fallback, source trust-tier grading, content-hash dedup + `aio-webcontent` diff, local-knowledge pre-check, plus the SSRF/secret-redaction hardening from 0.7.3, and the deterministic reader-visibility sanitizer (`src/sanitizer.ts`) that removes hidden elements and invisible code points before extraction on the primary Readability path. 137 wired suites / 2352 tests (3 skipped in the current run).
+**Current version: 1.1.1** — Fence-safe chunking (#216/#218: fenced blocks are atomic units, oversized fences split at line boundaries with close-and-reopen, overlap tails never start inside a fence, and the chunker now shares `prune-markdown`'s `FENCE_OPEN`/`fenceClosePattern` instead of carrying its own grammar), on top of the 1.1.0 budget-model rewrite across `applyTokenBudget` (monotonicity-by-superset #206, footer quotes the caller's budget #211, prose-at-every-budget #189, closed-fence trim #190), fence-aware MDX-tag stripping (#212), `aio-webmap` repo-map overhaul (one exclusion list shared by clone and API #200, symlink parity #197, directory entries #191, honest coverage labels #193/#195), Context7 + DeepWiki verticals, multi-source **cited** answer mode (`urls`+`query`), outline mode + frugal default preview, opt-in AI summarization, compact search, per-engine search status/latency + ~4.5s deadline, Google-lane 3s cap, shared warm browser pool, lazy Jina extraction, CSS-cruft stripping (incl. `@media`) + heading-detection fallback, source trust-tier grading, content-hash dedup + `aio-webcontent` diff, local-knowledge pre-check, plus the SSRF/secret-redaction hardening from 0.7.3, and the deterministic reader-visibility sanitizer (`src/sanitizer.ts`) that removes hidden elements and invisible code points before extraction on the primary Readability path.
 
 > **Internal-docs policy:** research / audit / inspiration notes, scratch logs and `aio-webresearch` bundles are **local-only working artifacts** that must **never** be committed or shipped. The class is defined by *what belongs in the repo*, not by a list of bad names: **CI's `Tracked-artifact hygiene` step (`scripts/check-tracked-hygiene.mjs`, unit-tested in `tests/tracked-hygiene.test.mjs`) enforces two axes** — (1) the known note class by name (`inspirat|observability-gaps|perf-improvements`) at any depth and any extension, case-insensitively; and (2) a **fail-closed allow-list** of what may sit at the repository root (`ALLOWED_ROOT_FILES` + `ALLOWED_TOP_DIRS`); anything unrecognised fails the build. Axis 2 exists because axis 1 alone is an enumeration of known-bad spellings: it shipped a committed research bundle (`research-paramtest/`, 14 files) plus `speed.md`, `newfeatures.md`, `implementationplan.md`, `roadmap_0_5.md` and `test-youtube.mjs`, none of which matched any pattern. `.gitignore` mirrors the rule by shape (`/*.md` with the shipped docs negated, `/research-*/`, `/test-*.mjs`) so a new note cannot even be `git add`ed. State the rule by shape, never by filename: an earlier ignore listed 8 entries (one itself a wildcard) and root-level `inspiration.md` walked straight through it. Adding a root file or top-level directory means adding it to the allow-list **and** to the shipped-docs list here. Only user-facing docs (`README.md`, `docs/{features,tools,usage,architecture,custom-verticals,mcp,sdk}.md`) plus `ROADMAP.md` / `CHANGELOG.md` / `AGENTS.md` / `CONTRIBUTING.md` belong in the repo. When auditing or surveying, write findings to local files, not to tracked docs.
 
@@ -56,6 +56,7 @@ pi-webaio/
 │   ├── token-count.ts        ← CJK-aware token estimation
 │   ├── content.ts            ← Extraction pipeline (vertical → GitHub → binary → JSON → local-first RSC/Readability/defuddle, lazy Jina fallback)
 │   ├── content-diff.ts       ← Section-level diff between cached and fresh page versions (v0.7.0)
+│   ├── retry-policy.ts       ← Retryable statuses, `Retry-After` reading and the provider cooldown, shared by every client
 │   ├── http-validators.ts    ← Conditional requests via stored ETag/Last-Modified with 304 handling (v0.7.0)
 │   ├── github-pipeline.ts    ← Full GitHub URL handling (repo/tree/blob/issue/PR/actions run/actions logs/check log/security alert)
 │   ├── github-api.ts         ← REST + gh CLI fallback (ghFetch, ghRunLogs, ghApiCall, ghFetchWithFallback)
@@ -77,8 +78,8 @@ pi-webaio/
 │   ├── webquery-index.ts     ← BM25 index builder/loader for the aio-webpull corpus (v0.7.0)
 │   ├── mcp-server.ts         ← MCP stdio server adapter exposing all 8 tools to non-pi clients (v0.7.0)
 │   ├── types.ts              ← Shared types (PullResult, FetchOpts, FetchErrorInfo, ScrapeMode)
-│   ├── verticals/            ← 22 built-in API-first extractors + user loader
-│   │   ├── registry.ts       ← Pattern-matching registry (22 extractors)
+│   ├── verticals/            ← Built-in API-first extractors + user loader
+│   │   ├── registry.ts       ← Pattern-matching registry
 │   │   ├── user-loader.ts    ← Loads user-defined verticals from ~/.pi/agent/webaio/verticals/ (v0.7.0)
 │   │   ├── types.ts          ← Shared types
 │   │   ├── npm.ts            ← npm registry API
@@ -138,10 +139,10 @@ pi-webaio/
 ├── types/
 │   ├── pi-coding-agent.d.ts  ← Minimal ExtensionAPI type declaration
 │   └── playwright.d.ts       ← Playwright type stub (optional dep)
-├── tests/                    ← 65 suites wired into test:all (1482 tests) + standalone suites (mcp, etc.)
+├── tests/                    ← `test:all` runs every `*.test.mjs` here except `mcp-server`, which needs `dist/`
 ├── tsconfig.json             ← Lint config (noEmit, strict, ES2022)
 ├── tsconfig.dist.json        ← Build config (emits to dist/, includes types/**/*.d.ts)
-├── package.json              ← type: "module", pi extension manifest, v0.7.3
+├── package.json              ← type: "module", pi extension manifest
 └── README.md
 ```
 
@@ -173,7 +174,7 @@ pi-webaio/
 - **Phase-aware FetchError** (v0.5.0): 31 codes × 10 phases × 7 categories with downloadedBytes, elapsedMs, contentLength for smart retry timeout suggestions. This is the project's single error taxonomy — the pi tools, the MCP server, and the `pi-webaio/webfetch` static API all report these codes, so a consumer's `switch` behaves identically on every surface.
 - **Pre-flight secret scan** (v0.5.0): blocks URLs with API keys/tokens before any fetch — returns clear "Request blocked: potential secret(s) detected in URL (GitHub PAT (classic), ...)" instead of generic "Could not reach server"
 - **Extraction pipeline** (tries in order, falls through):
-  1. Vertical extractors (22 built-in patterns: npm, PyPI, etc., plus user-defined verticals)
+  1. Vertical extractors (built-in patterns: npm, PyPI, etc., plus user-defined verticals)
   2. GitHub special-case (clone or API for repos/trees/blobs/issues/PRs/actions runs/actions logs/check logs/security alerts)
   3. `api.github.com/repos/{owner}/{repo}/actions/runs/{runId}/logs` (v0.5.0 — via gh CLI)
   4. Binary download detection (PDF by URL, null-byte/ASCII heuristic)
@@ -340,7 +341,7 @@ pi-webaio/
 | ------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `src/chunker.ts` | RAG chunking. `chunkMarkdown(md, { maxTokens, overlapTokens })` returns `Chunk[]`. `formatChunksText()` renders numbered chunks. CJK-aware token estimation. 31 unit tests. |
 | `src/tools/render-result.ts` | TUI components. `createCallComponent()`, `createProgressComponent()` (real-time spinner + elapsed time + per-item status), `createResultComponent()` (expanded preview with responseId, format, browser/os, package path, chunk count, error details). `applyFormat()` handles markdown/html/text/json/raw output. `markdownToText()` for TUI display. |
-| `src/tools/fetch-error.ts` | Phase-aware FetchError system. 26 failure codes × 10 fetch phases × 7 categories. `createFetchError()` produces frozen rich error objects. `classifyError()` maps Node errors. `buildUserFacingFetchErrorSummary()` produces agent-friendly messages. `suggestRetryTimeoutMs()` extrapolates from partial download. `toFetchErrorInfo()` / `fetchErrorInfoFromUnknown()` bridge to legacy FetchErrorInfo. |
+| `src/tools/fetch-error.ts` | Phase-aware FetchError system. Codes, phases and categories are listed once, in `FETCH_ERROR_CODES`, `FETCH_PHASES` and `CATEGORY_BY_CODE`. `createFetchError()` produces frozen rich error objects. `classifyError()` maps Node errors. `buildUserFacingFetchErrorSummary()` produces agent-friendly messages. `suggestRetryTimeoutMs()` extrapolates from partial download. `toFetchErrorInfo()` / `fetchErrorInfoFromUnknown()` bridge to legacy FetchErrorInfo. |
 | `src/tools/utils.ts` | Shared helpers: `frontmatter()`, `runInBatches()`, `safeResolveInBaseTemp()` (path-traversal guard). |
 | `scripts/check-lockfile-sync.mjs` | Fails CI if `package-lock.json`'s root entry drifts from `package.json`'s declared dependency specs. Catches the class of bug where someone edits `package.json` without regenerating the lock, which would make `npm ci` wipe `node_modules` and hard-fail for downstream users. |
 
@@ -387,7 +388,7 @@ The bypass flag is **opt-in** — a normal `aio-webfetch(url)` still gets the re
 | `src/data-islands.ts`    | SPA hydration recovery — JSON from `<script>` tags, 16 framework globals, Next.js RSC chunks  |
 | `src/storage.ts`         | Persistent result storage — content-addressed blobs, 500 max, 24h TTL, LRU eviction           |
 | `src/context-package.ts` | Compile pulled pages into single Markdown with YAML index                                     |
-| `src/verticals/`         | **19** API-first extractors: npm, PyPI, crates.io, RubyGems, Packagist, pub.dev, Go, NuGet, Hacker News, Reddit, arXiv, Stack Exchange, YouTube, Wikipedia, Open Library, DEV.to, SonarCloud, docs sites, GitLab |
+| `src/verticals/`         | API-first extractors; `registry.ts` lists them. |
 
 ### Caching
 
@@ -505,16 +506,14 @@ TUI result rendering for all tools; phase-aware FetchError system; `format` para
 
 ## Testing
 
-- `npm test` → runs unit tests (`tests/unit.test.mjs`, 156 tests)
-- `npm run test:all` → runs all 137 wired suites (2352 tests in the current run — live-network suites skip when external services are unreachable, and opt-in live TLS tests skip offline)
-- `npm run test:webfetch-api` → static fetch API suite (`tests/static-webfetch-api.test.mjs`, 41 tests:
-- `npm run test:parallel` → offline Parallel Search & Extract unit suite (`tests/parallel.test.mjs`, 33 tests: key resolution, request-shape, parsing, rate-limit cooldown, error handling) SSRF pinning per hop, byte budgets, cancellation, redaction, shared error taxonomy, shared-helper guards)
-- `npm run test:firecrawl` → offline FireCrawl Search & Scrape unit suite (`tests/firecrawl.test.mjs`, 29 tests: request shape, parsing, rate-limit cooldown, failure reasons, `aio-websearch`/`aio-webfetch` wiring)
+- `npm test` → runs unit tests (`tests/unit.test.mjs`)
+- `npm run test:all` → runs every `tests/*.test.mjs` except `mcp-server` (live-network suites skip when external services are unreachable, and opt-in live TLS tests skip offline)
+- `npm run test:webfetch-api` → static fetch API suite: SSRF pinning per hop, byte budgets, cancellation, redaction, shared error taxonomy, shared-helper guards
+- `npm run test:parallel` → offline Parallel Search & Extract suite
+- `npm run test:firecrawl` → offline FireCrawl Search & Scrape suite
 - `npm run test:webfetch-package` → packs the tarball, installs it into an isolated consumer with peers and Playwright removed, and verifies `pi-webaio/webfetch` loads with no leaked handles and no disk writes
 - `npm run test:mcp` → MCP server tests over stdio (needs `dist/`; its own CI step, not in test:all)
-- Specialized suites (each `npm run test:<name>`): `new` (new-features, 31), `paywall` (65), `check` (github-check, 35), `render` (render-result, 40), `fetcherror` (fetch-error, 57), `fetchprogress` (9), `hardening` (16), `redact` (21), `ssrf` (ssrf-hardening, 30), `fingerprint` (14), `format` (18), `webfetch-summary` (13), `search-context` (20), `chunker` (31), `prune` (prune-markdown, 25), `github-map` (50), `reddit` (reddit-block, 7), `source-ranking` (16), `webresearch` (26), `stance` (24), `cookie-cache` (25), `title-extraction` (10), `integration` (5), `bench` (bench-harness, 35), `sanitizer` (9 — reader-visibility sanitizer: token/style/attribute-hidden element removal + invisible-char strip through the real `runHtmlPipeline`)
-- Additional suites present in `tests/` (run via test:all or directly): goggles (14), bot-wait (6), ssrf-allowlist (37), webquery (12), strategy-memory
-- **Not wired into `test:all` (they do NOT run in CI today — known gap):** `diff-refetch`, `query-mode`, `revalidation`, `prefetch`, `token-budget`, `user-verticals`. (`cli` and `mcp-server` are wired as their own scripts.) Wiring them is open work — a suite that never runs is not a detector.
+- Many suites have a shortcut, `npm run test:<name>`; `npm run` lists them. A new `tests/*.test.mjs` needs no wiring: `test:all` picks it up.
 - `npm run test:models` → formal TLA+ state-space checkers (`tla/*.mjs`) for the RequestQueue, BrowserPool, StrategyMemory, CookieCache, and CdpDaemon state machines; also run in CI
 - `npm run diagnose:fingerprint` → opt-in live TLS/SannySoft/CreepJS diagnostics
 - `node --experimental-strip-types scripts/smoke-concurrency.mjs [--cold]` → opt-in live Google-lane latency smoke (issue #111 follow-up): cold single → warm single ×2 → warm concurrent ×2, twice; kill Chrome first for `--cold`. Real-world queries only — Google serves genuine zero-result pages for obscure strings. Results logged in `speed.md`.
@@ -528,11 +527,11 @@ TUI result rendering for all tools; phase-aware FetchError system; `format` para
 
 ## Dependencies
 
-- **Runtime**: `@modelcontextprotocol/sdk` (^1.30.0), `@earendil-works/pi-tui` (^0.83.0), `@mozilla/readability`, `defuddle` (^0.19.2), `linkedom`, `pdf-parse`, `temml`, `typebox` (^1.1.34), `wreq-js`, `youtube-transcript-plus`
-- **Peer**: `@earendil-works/pi-coding-agent` (^0.83.0)
+- **Runtime**: `@modelcontextprotocol/sdk` (^1.30.0), `@earendil-works/pi-tui` (peer range `>=0.83.0 <2.0.0`), `@mozilla/readability`, `defuddle` (^0.19.2), `linkedom`, `pdf-parse`, `temml`, `typebox` (^1.1.34), `wreq-js`, `youtube-transcript-plus`
+- **Peer**: `@earendil-works/pi-coding-agent` (>=0.83.0 <2.0.0; developed and tested against the version in `package-lock.json`)
 - **Optional**: `playwright` (^1.55.0)
 - **Dev**: `@types/node` (^26.x), `typescript` (^7.x — the project builds under TypeScript 7)
-- **Overrides**: `brace-expansion`, `protobufjs`, `@hono/node-server` (security pins)
+- **Overrides**: security pins, listed in `package.json`
 - **Removed in v0.7.3**: `sharp` (declared but never imported; cleared a high-severity libvips advisory and dropped a heavy native binary)
 
 ## CI/CD

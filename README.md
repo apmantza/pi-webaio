@@ -20,7 +20,7 @@ pi-webaio registers eight pi tools:
 - `aio-webquery` — BM25 search over a locally-pulled corpus (offline, no re-fetching)
 - `aio-webresearch` — single-round research bundle: search → rank → fetch → cited evidence bundle on disk
 
-It includes anti-bot TLS fingerprinting, browser fallback, 21 API-first
+It includes anti-bot TLS fingerprinting, browser fallback, API-first
 extractors (GitHub, YouTube, npm/PyPI and other package registries, Context7,
 DeepWiki, and more), RAG chunking, TUI progress rendering, phase-aware errors,
 opt-in paywall bypass support, and **keyless providers** (FireCrawl) and **API-key providers** (TinyFish, Parallel) that work

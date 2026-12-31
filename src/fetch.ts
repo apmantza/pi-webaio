@@ -48,6 +48,7 @@ import {
 	type CachedCookie,
 } from "./cookie-cache.ts";
 import { debug } from "./debug.ts";
+import { RETRYABLE_STATUS } from "./retry-policy.ts";
 
 // ─── Constants ─────────────────────────────────────────────────────
 
@@ -67,8 +68,6 @@ const DEFAULT_PLAYWRIGHT_NAVIGATION_TIMEOUT_MS = 15_000;
 const DEFAULT_PLAYWRIGHT_BOT_WAIT_TIMEOUT_MS = 15_000;
 const MAX_RETRIES = 2;
 const RETRY_INITIAL_DELAY_MS = 1000;
-const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
-const NON_RETRYABLE_STATUS_CODES = new Set([400, 401, 403, 404]);
 
 // ─── Helpers ───────────────────────────────────────────────────────
 
@@ -919,17 +918,11 @@ async function fetchWithRetry(
 				throw new Error("fetch failed — no response");
 			}
 
-			// Non-retryable status: fail fast
-			if (NON_RETRYABLE_STATUS_CODES.has(res.status)) {
-				return res; // let caller handle
-			}
-
 			if (
-				res.ok ||
-				!RETRYABLE_STATUS_CODES.has(res.status) ||
+				!RETRYABLE_STATUS.has(res.status) ||
 				attempt >= maxRetries
 			) {
-				return res;
+				return res; // the caller judges the status
 			}
 
 			lastError = new Error(`HTTP ${res.status}`);

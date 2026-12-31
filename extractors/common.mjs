@@ -108,41 +108,6 @@ export async function closeTarget(targetId) {
 }
 
 // ============================================================================
-// Clipboard interception (for extractors that use copy-to-clipboard)
-// ============================================================================
-
-/**
- * Inject clipboard interceptor to capture text when copy buttons are clicked.
- * Each engine uses a unique global variable to avoid conflicts.
- * @param {string} tab - Tab identifier
- * @param {string} globalVar - Global variable name (e.g., '__pplxClipboard', '__geminiClipboard')
- */
-export async function injectClipboardInterceptor(tab, globalVar) {
-	const code = `
-    window.${globalVar} = null;
-    const _origWriteText = navigator.clipboard.writeText.bind(navigator.clipboard);
-    navigator.clipboard.writeText = function(text) {
-      window.${globalVar} = text;
-      return _origWriteText(text);
-    };
-    const _origWrite = navigator.clipboard.write.bind(navigator.clipboard);
-    navigator.clipboard.write = async function(items) {
-      try {
-        for (const item of items) {
-          if (item.types && item.types.includes('text/plain')) {
-            const blob = await item.getType('text/plain');
-            window.${globalVar} = await blob.text();
-            break;
-          }
-        }
-      } catch(e) {}
-      return _origWrite(items);
-    };
-  `;
-	await cdp(["eval", tab, code]);
-}
-
-// ============================================================================
 // Headless stealth injection
 // ============================================================================
 
@@ -163,96 +128,13 @@ export async function injectHeadlessStealth(tab) {
 }
 
 // ============================================================================
-// Source extraction from markdown
-// ============================================================================
-
-/**
- * Parse Markdown links from text to extract sources
- * @param {string} text - Text containing Markdown links like [title](url)
- * @returns {Array<{title: string, url: string}>} Extracted sources
- */
-export function parseSourcesFromMarkdown(text) {
-	if (!text) return [];
-	const results = [];
-	let idx = 0;
-	while (idx < text.length && results.length < 10) {
-		const openBracket = text.indexOf("[", idx);
-		if (openBracket === -1) break;
-		const closeBracket = text.indexOf("](", openBracket);
-		if (closeBracket === -1) break;
-		const openParen = closeBracket + 2;
-		// Validate URL prefix and find closing paren
-		let closeParen = -1;
-		for (let p = openParen; p < text.length; p++) {
-			const ch = text[p];
-			if (ch === ")") {
-				closeParen = p;
-				break;
-			}
-			if (/\s/.test(ch)) break; // whitespace in URL = invalid markdown link
-		}
-		if (closeParen !== -1) {
-			const title = text.slice(openBracket + 1, closeBracket);
-			const url = text.slice(openParen, closeParen);
-			if (/^https?:\/\//i.test(url) && title) {
-				// Deduplicate by URL
-				if (!results.some((r) => r.url === url)) {
-					results.push({ title, url });
-				}
-			}
-			idx = closeParen + 1;
-		} else {
-			idx = openBracket + 1;
-		}
-	}
-	return results;
-}
-
-// ============================================================================
 // Timing constants
 // ============================================================================
 
 export const TIMING = {
 	postNav: 800, // settle after navigation
-	postNavSlow: 1200, // settle after slower navigations (Bing, Gemini)
 	postClick: 300, // settle after a UI click
-	postType: 300, // settle after typing
-	inputPoll: 400, // polling interval when waiting for input to appear
-	copyPoll: 600, // polling interval when waiting for copy button
-	afterVerify: 1500, // settle after a verification challenge completes
 };
-
-// ============================================================================
-// Copy button polling
-// ============================================================================
-
-/**
- * Wait for a copy button to appear in the DOM.
- * @param {string} tab - Tab identifier
- * @param {string} selector - CSS selector for the copy button
- * @param {object} [options]
- * @param {number} [options.timeout=60000] - Max wait in ms
- * @param {Function} [options.onPoll] - Optional async callback on each poll tick (e.g. scroll)
- * @returns {Promise<void>}
- */
-export async function waitForCopyButton(tab, selector, options = {}) {
-	const { timeout = 60000, onPoll } = options;
-	const deadline = Date.now() + timeout;
-	let tick = 0;
-	while (Date.now() < deadline) {
-		await new Promise((r) => setTimeout(r, jitter(TIMING.copyPoll)));
-		if (onPoll) await onPoll(++tick).catch(() => null);
-		const found = await cdp([
-			"eval",
-			tab,
-			`!!document.querySelector('${selector}')`,
-		]).catch(() => "false");
-		if (found === "true") return;
-	}
-	throw new Error(
-		`Copy button ('${selector}') did not appear within ${timeout}ms`,
-	);
-}
 
 // ============================================================================
 // Timing jitter
@@ -351,51 +233,6 @@ export async function waitForStreamComplete(tab, options = {}) {
 }
 
 // ============================================================================
-// DOM selector waiting (single eval, no polling)
-// ============================================================================
-
-/**
- * Wait for a CSS selector to appear in the DOM using a single self-contained
- * eval. The polling loop runs in the browser — zero CDP traffic until done.
- *
- * @param {string} tab - Tab identifier
- * @param {string} selector - CSS selector to wait for
- * @param {number} [timeoutMs=15000] - Maximum wait time in ms
- * @param {number} [interval=500] - Base polling interval in ms (jittered ±20%)
- * @returns {Promise<boolean>} true if selector was found, false on timeout
- */
-export async function waitForSelector(
-	tab,
-	selector,
-	timeoutMs = 15000,
-	interval = 500,
-) {
-	const code = String.raw`
-	new Promise((resolve) => {
-		const _deadline = Date.now() + ${timeoutMs};
-		const _baseInterval = ${interval};
-
-		function _jitter(ms) {
-			return Math.max(50, ms + (Math.random() * ms * 0.4 - ms * 0.2));
-		}
-
-		function _poll() {
-			try {
-				if (document.querySelector('${selector}')) { resolve(true); return; }
-				if (Date.now() < _deadline) { setTimeout(_poll, _jitter(_baseInterval)); }
-				else { resolve(false); }
-			} catch(_) { resolve(false); }
-		}
-
-		_poll();
-	})
-	`;
-
-	const result = await cdp(["eval", tab, code], timeoutMs + 5000);
-	return result === "true";
-}
-
-// ============================================================================
 // CLI argument parsing
 // ============================================================================
 
@@ -485,34 +322,6 @@ export function formatAnswer(answer, short, maxLen = 300) {
  */
 export function outputJson(data) {
 	process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
-}
-
-/**
- * Build a lightweight result envelope from data already collected during extraction.
- * Zero additional CDP calls — everything here is already known.
- * @param {object} fields
- * @returns {object}
- */
-export function buildEnvelope({
-	engine,
-	mode = "headless",
-	clipboardEmpty = null,
-	fallbackUsed = null,
-	blockedBy = null,
-	verificationResult = null,
-	inputReady = null,
-	durationMs = null,
-} = {}) {
-	return {
-		engine,
-		mode,
-		clipboardEmpty,
-		fallbackUsed,
-		blockedBy,
-		verificationResult,
-		inputReady,
-		durationMs,
-	};
 }
 
 /**

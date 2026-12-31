@@ -1,6 +1,6 @@
 # Custom Vertical Extractors
 
-pi-webaio ships 21 built-in site extractors (PyPI, npm, Hacker News, Reddit,
+pi-webaio ships built-in site extractors (PyPI, npm, Hacker News, Reddit,
 Context7, DeepWiki, …).
 You can add your own extractors for company wikis, niche sites, or anything else
 **without forking the package** — just drop `.mjs` files into a config directory.

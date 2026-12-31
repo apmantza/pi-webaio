@@ -15,7 +15,6 @@ import {
 	hashContent,
 	shortHash,
 	contentHashShort,
-	contentUnchanged,
 	hashesEqual,
 	SHORT_HASH_LENGTH,
 } from "../src/content-hash.ts";
@@ -68,13 +67,6 @@ test("shortHash / contentHashShort: 12-char default prefix", () => {
 	assert.equal(shortHash(full).length, 12);
 	assert.equal(contentHashShort("some content"), full.slice(0, 12));
 	assert.equal(shortHash(full, 8).length, 8);
-});
-
-test("contentUnchanged: matches prior hash, false on first sighting", () => {
-	const h = hashContent("payload");
-	assert.equal(contentUnchanged("payload", h), true);
-	assert.equal(contentUnchanged("payload-changed", h), false);
-	assert.equal(contentUnchanged("payload", undefined), false);
 });
 
 test("hashesEqual: tolerates a truncated previous hash", () => {

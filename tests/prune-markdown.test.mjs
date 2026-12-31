@@ -7,7 +7,6 @@ import { blankCommentsOnly } from "./helpers.mjs";
 import {
 	createBM25Scorer,
 	scoreRelevance,
-	scoreAllRelevance,
 } from "../src/bm25.ts";
 import {
 	pruneMarkdown,
@@ -68,23 +67,6 @@ test("scoreRelevance: short docs get length-normalized scores", () => {
 	// Short doc should score proportionally (BM25 length normalization)
 	assert.ok(scoreShort > 0, "Short doc should have positive score");
 	assert.ok(scoreLong > 0, "Long doc should have positive score");
-});
-
-test("scoreAllRelevance: ranks documents by relevance", () => {
-	const docs = [
-		"Our pricing plans start at $10 per month for the basic tier.",
-		"The company was founded in 2010 and has 500 employees.",
-		"Enterprise pricing includes custom deployment and dedicated support.",
-		"We use renewable energy for all our data centers.",
-	];
-	const scores = scoreAllRelevance(docs, "pricing enterprise");
-	assert.equal(scores.length, 4);
-	// Documents mentioning "pricing" should rank higher
-	assert.ok(scores[0] > 0, "Doc 0 should have positive score");
-	assert.ok(scores[2] > 0, "Doc 2 should have positive score");
-	// Non-matching docs get 0
-	assert.equal(scores[1], 0);
-	assert.equal(scores[3], 0);
 });
 
 test("createBM25Scorer: scoreAll caches IDF across calls", () => {

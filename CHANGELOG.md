@@ -98,6 +98,10 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Fixed
 
+- **One set of retry rules.** Page fetches now ask again after a 408 or 425, as they do after a 503. Parallel honours the
+  `Retry-After` header. When GitHub asks for a wait of more than 10 seconds, the call fails with GitHub's answer instead of
+  hanging, for up to an hour.
+- **PDFs are released after reading.** `aio-webfetch` kept each parsed PDF in memory.
 - **Programs end when their work is done.** The CLI exits after a search with Google or an `aio-webpull`, and the MCP
   server exits when its client leaves, cancelling what still runs; both used to stay up behind the Google helper process
   or the browser kept warm between fetches. Pages still being prefetched can hold the CLI for up to 15 s each, two at a time. pi closes that

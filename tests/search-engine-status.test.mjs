@@ -276,14 +276,18 @@ after(() => {
 	rmSync(configDir, { recursive: true, force: true });
 });
 
+/** Brave's API and its public page. */
+const BRAVE_HOSTS = ["api.search.brave.com", "search.brave.com"];
+
 /** Run one search; every engine but Brave answers with an empty page. */
 async function searchWithBrave(query, { status = 200, text = "" } = {}) {
 	const calls = [];
 	const result = await searchWeb(query, undefined, {
 		engineDeadlineMs: 2000,
 		fetchFn: async (url, options) => {
-			calls.push({ url: new URL(url), headers: options.headers });
-			const brave = url.includes("brave.com");
+			const parsed = new URL(url);
+			calls.push({ url: parsed, headers: options.headers });
+			const brave = BRAVE_HOSTS.includes(parsed.hostname);
 			return {
 				text: brave ? text : "",
 				url,
@@ -295,7 +299,7 @@ async function searchWithBrave(query, { status = 200, text = "" } = {}) {
 			};
 		},
 	});
-	const braveCalls = calls.filter((c) => c.url.hostname.endsWith("brave.com"));
+	const braveCalls = calls.filter((c) => BRAVE_HOSTS.includes(c.url.hostname));
 	return { result, calls, braveCalls };
 }
 

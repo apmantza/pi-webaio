@@ -14,50 +14,54 @@
 //   packages/core/src/tool.ts    (smart-fetch)
 
 import { redactSecrets } from "../redact.ts";
+import { RETRYABLE_STATUS } from "../retry-policy.ts";
 
 // ─── Codes (31) ───────────────────────────────────────────────────
 
 /** A specific failure category. Independent of WHERE it happened. */
-export type FetchErrorCode =
+export const FETCH_ERROR_CODES = [
 	// validation (input was bad before we even tried)
-	| "invalid_url"
-	| "unsupported_protocol"
-	| "invalid_option"
-	| "private_ip"
-	| "blocked_secret"
-	| "blocked_ssrf"
-	| "redirect_loop"
-	| "too_many_redirects"
+	"invalid_url",
+	"unsupported_protocol",
+	"invalid_option",
+	"private_ip",
+	"blocked_secret",
+	"blocked_ssrf",
+	"redirect_loop",
+	"too_many_redirects",
 	// connect (couldn't establish a connection)
-	| "dns_error"
-	| "connect_error"
-	| "tls_error"
-	| "aborted"
+	"dns_error",
+	"connect_error",
+	"tls_error",
+	"aborted",
 	// wait (connected but server didn't reply in time)
-	| "timeout"
-	| "rate_limited"
+	"timeout",
+	"rate_limited",
 	// response (got headers back but they say no)
-	| "http_error"
-	| "not_found"
-	| "auth_required"
+	"http_error",
+	"not_found",
+	"auth_required",
 	// download (body retrieval failed or wrong shape)
-	| "download_error"
-	| "empty_body"
-	| "binary_content"
-	| "unexpected_content_type"
-	| "response_too_large"
-	| "checksum_mismatch"
+	"download_error",
+	"empty_body",
+	"binary_content",
+	"unexpected_content_type",
+	"response_too_large",
+	"checksum_mismatch",
 	// process (body came back but we couldn't turn it into something)
-	| "parse_error"
-	| "encoding_error"
-	| "out_of_memory"
+	"parse_error",
+	"encoding_error",
+	"out_of_memory",
 	// block (server refused the request as a bot / paywall)
-	| "blocked"
-	| "paywall"
-	| "bot_detected"
+	"blocked",
+	"paywall",
+	"bot_detected",
 	// catch-all
-	| "no_content"
-	| "unknown";
+	"no_content",
+	"unknown",
+] as const;
+
+export type FetchErrorCode = (typeof FETCH_ERROR_CODES)[number];
 
 // ─── Legacy payload (backwards compatible with the old FetchErrorInfo) ──
 //
@@ -88,17 +92,20 @@ export interface FetchErrorInfo {
 // ─── Phases (10) ──────────────────────────────────────────────────
 
 /** A timeline stage in the fetch pipeline. */
-export type FetchPhase =
-	| "validation"
-	| "connecting"
-	| "tls"
-	| "waiting"
-	| "headers"
-	| "downloading"
-	| "processing"
-	| "rendering"
-	| "writing"
-	| "finished";
+export const FETCH_PHASES = [
+	"validation",
+	"connecting",
+	"tls",
+	"waiting",
+	"headers",
+	"downloading",
+	"processing",
+	"rendering",
+	"writing",
+	"finished",
+] as const;
+
+export type FetchPhase = (typeof FETCH_PHASES)[number];
 
 // ─── Context (per-error metadata) ─────────────────────────────────
 
@@ -205,8 +212,6 @@ const DEFAULT_RETRYABLE = new Set<FetchErrorCode>([
 	"paywall",
 	"empty_body",
 ]);
-
-const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 
 export function isRetryableCode(code: FetchErrorCode): boolean {
 	return DEFAULT_RETRYABLE.has(code);
