@@ -83,15 +83,42 @@ const Folder = opt(
 	described(str({ min: 1, max: 1024 }), "Where to save the Markdown files on this session's machine: a new or empty folder."),
 );
 
+/** Why a tool here does not take a parameter pi-webaio has. */
+type Reason =
+	/** A path on the worker's machine, or files there. */
+	| "worker's files"
+	/** Shapes only the text; an agent here gets the typed result. */
+	| "text only"
+	/** How requests look or leave the server, which is not an agent's to choose. */
+	| "server's network"
+	/** Sends the address to a chosen service, or runs a program on the server. */
+	| "other services"
+	/** Another parameter, tool or default here does the same, or a script can do it with the result. */
+	| "covered"
+	/** Rarely needed: each parameter is read by the model in every session. */
+	| "rarely needed";
+
+type KeyOfAny<T> = T extends unknown ? keyof T : never;
+
+/**
+ * Every parameter `params` never sets. One added to pi-webaio fails the type-check here until someone decides
+ * whether agents on a shared server get it, and so does an entry that is no longer true. `params` must not state its
+ * return type: every parameter would count as set. (The empty key is there because TypeScript accepts any entry in
+ * `{}`, which is what is left when a tool sets them all.)
+ */
+type Withheld<N extends ToolName, Sent> = Record<Exclude<keyof ToolParams[N], KeyOfAny<Sent>>, Reason> & {
+	readonly ""?: never;
+};
+
 /** One web tool: what it takes, and the pi-webaio call it makes. */
-type WebTool<N extends ToolName, P extends object> = {
+type WebTool<N extends ToolName, P extends object, Sent extends ToolParams[N] = ToolParams[N]> = {
 	readonly tool: Tool;
 	readonly name: N;
 	readonly description: string;
 	readonly parameters: P;
 	/** The argument that says what a call is about. */
 	readonly about: string;
-	readonly params: (args: Static<P>, options: Options, own: { readonly dir: string }) => ToolParams[N];
+	readonly params: (args: Static<P>, options: Options, own: { readonly dir: string }) => Sent;
 	/** It saves files on the session's machine, so a restart must not run a call of it again. */
 	readonly writes?: true;
 	/** How many things a result has, for its card. */
@@ -114,7 +141,9 @@ function siteOf(url: string): string {
 	return `${host.replace(/^[.-]+/, "") || "site"}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
-const webTool = <N extends ToolName, P extends object>(tool: WebTool<N, P>) => tool;
+const webTool = <N extends ToolName, P extends object, Sent extends ToolParams[N]>(
+	tool: WebTool<N, P, Sent> & { readonly withheld: NoInfer<Withheld<N, Sent>> },
+) => tool;
 const lengthOf = (value: unknown) => (Array.isArray(value) ? value.length : undefined);
 const without = (result: JsonObject, ...keys: string[]): JsonObject =>
 	Object.fromEntries(Object.entries(result).filter(([key]) => !keys.includes(key)));
@@ -145,6 +174,11 @@ const WEB_TOOLS = [
 			...(prefer === undefined ? {} : { goggles: prefer }),
 		}),
 		count: ({ results }) => lengthOf(results),
+		withheld: {
+			reddit: "covered",
+			compact: "text only",
+			prefetch: "rarely needed",
+		},
 	}),
 	webTool({
 		tool: "fetch",
@@ -170,6 +204,31 @@ const WEB_TOOLS = [
 			...(render === true ? { mode: "browser" as const } : {}),
 			...(bypassPaywall === undefined ? {} : { bypass: bypassPaywall }),
 		}),
+		withheld: {
+			url: "covered",
+			out: "worker's files",
+			browser: "server's network",
+			os: "server's network",
+			proxy: "server's network",
+			cacheTtlSeconds: "rarely needed",
+			compile: "worker's files",
+			prune: "rarely needed",
+			interactive: "rarely needed",
+			reveal: "rarely needed",
+			start_index: "covered",
+			max_length: "covered",
+			bypassStrategies: "rarely needed",
+			chunks: "text only",
+			maxTokens: "rarely needed",
+			overlapTokens: "rarely needed",
+			budgetTokens: "covered",
+			diff: "covered",
+			localCheck: "rarely needed",
+			summarize: "other services",
+			tinyfish: "other services",
+			firecrawl: "other services",
+			parallel: "other services",
+		},
 		count: ({ pages }) => lengthOf(pages),
 		// The path is on the worker's machine, which need not be the session's.
 		finish: async (result) =>
@@ -195,6 +254,7 @@ const WEB_TOOLS = [
 			...(maxTokens === undefined ? {} : { budgetTokens: maxTokens }),
 			...(changes === undefined ? {} : { diff: changes }),
 		}),
+		withheld: {},
 	}),
 	webTool({
 		tool: "result",
@@ -203,6 +263,7 @@ const WEB_TOOLS = [
 		parameters: obj({ id: str({ min: 1, max: 128 }) }),
 		about: "id",
 		params: ({ id }) => ({ id }),
+		withheld: {},
 	}),
 	webTool({
 		tool: "map",
@@ -211,6 +272,10 @@ const WEB_TOOLS = [
 		parameters: obj({ url: Url, max: opt(int({ min: 1, max: 500 })) }),
 		about: "url",
 		params: ({ url, max }) => ({ url, ...(max === undefined ? {} : { max }) }),
+		withheld: {
+			browser: "server's network",
+			os: "server's network",
+		},
 		count: ({ urls }) => lengthOf(urls),
 	}),
 	webTool({
@@ -234,6 +299,15 @@ const WEB_TOOLS = [
 			out: join(dir, SITES, siteOf(url)),
 			...(max === undefined ? {} : { max }),
 		}),
+		withheld: {
+			browser: "server's network",
+			os: "server's network",
+			proxy: "server's network",
+			compile: "worker's files",
+			resume: "covered",
+			routes: "rarely needed",
+			bypass: "rarely needed",
+		},
 		count: ({ succeeded }) => (typeof succeeded === "number" ? succeeded : undefined),
 		finish: async (result, { folder, env }, context) => {
 			const { outDir } = result;
@@ -257,6 +331,7 @@ const WEB_TOOLS = [
 			}
 			return { query, dir: join(dir, SITES, site), ...(max === undefined ? {} : { topK: max }) };
 		},
+		withheld: {},
 		count: ({ hits }) => lengthOf(hits),
 		finish: async (result) => without(result, "dir"),
 	}),
@@ -284,6 +359,7 @@ const WEB_TOOLS = [
 				? { writeBundle: false }
 				: { outDir: join(dir, "research", crypto.randomUUID()) }),
 		}),
+		withheld: {},
 		count: ({ sources }) => lengthOf(sources),
 		finish: async (result, { folder, env }, context) => {
 			const { bundleDir } = result;
