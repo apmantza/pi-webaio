@@ -27,7 +27,11 @@
     "cdp",
     "llm",
     "typescript",
-    "pi-roam-plugin"
+    "pi-roam-plugin",
+    "pi-coding-agent",
+    "web-search",
+    "mcp",
+    "mcp-server"
   ],
   "type": "module",
   "main": "./dist/index.js",
