@@ -95,7 +95,7 @@ Reading a single X post is different from searching X: `aio-webfetch` on an
 | `bypass`          | `boolean`  | `false`      | If a paywall is detected, run a strategy chain (`archive` → bot UAs → `block_js` → `cookies`) to bypass. Opt-in. |
 | `bypassStrategies`| `string[]` | —            | Custom strategy chain order. Options: `archive`, `ua:googlebot`, `ua:bingbot`, `ua:facebookbot`, `referer:google`, `block_js`, `cookies`. |
 | `tinyfish`        | `boolean`  | `false`      | Use TinyFish Fetch API instead of the normal extraction pipeline. Requires `TINYFISH_API_KEY` in `~/.piwebaio/config`, `~/.piwebaio/.env`, or env var. |
-| `firecrawl`       | `boolean`  | `false`      | Use FireCrawl Keyless Scrape API instead of the normal extraction pipeline. No API key needed — works out of the box (1k free credits/month). |
+| `firecrawl`       | `boolean`  | `false`      | Use FireCrawl Keyless Scrape API instead of the normal extraction pipeline. No API key needed — works out of the box (1k free credits/month). Firecrawl may serve a cached copy up to 2 days old. |
 | `parallel`        | `boolean`  | `false`      | Use Parallel Extract API instead of the normal extraction pipeline. Requires `PARALLEL_API_KEY` in `~/.piwebaio/config`, `~/.piwebaio/.env`, or env var. Handles JS pages and PDFs server-side, returns markdown full content. |
 
 #### `aio-webcontent`

@@ -1510,25 +1510,30 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 							// out of the box. Free tier: 1,000 credits/month.
 							const useFirecrawl = params.firecrawl === true;
 							if (useFirecrawl) {
+								const wantsHtml = (params.format as string) === "html";
 								const fcResult = await fetchFirecrawl(url.href, {
-									formats: [(params.format as string) === "html" ? "html" : "markdown"],
+									formats: wantsHtml ? ["markdown", "rawHtml"] : ["markdown"],
 								});
-								if (fcResult && fcResult.markdown) {
+								if (
+									fcResult.ok &&
+									(wantsHtml ? fcResult.rawHtml : fcResult.markdown)
+								) {
 									result = {
 										ok: true,
 										url: fcResult.url,
 										title: fcResult.title,
 										description: fcResult.description,
 										language: fcResult.language,
-										content: fcResult.markdown,
+										content: fcResult.markdown ?? "",
+										rawHtml: fcResult.rawHtml,
 									};
 								} else {
 									result = {
 										ok: false,
 										url: url.href,
-										error: fcResult
+										error: fcResult.ok
 											? "Firecrawl returned no content"
-											: "Firecrawl scrape failed",
+											: `Firecrawl scrape failed: ${fcResult.error}`,
 									};
 								}
 							} else {

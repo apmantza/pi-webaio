@@ -158,21 +158,29 @@ interface BonusLaneResult {
 	domain: string;
 }
 
+interface BonusLaneOutcome {
+	source: BonusLaneSource;
+	results: SearchResult[];
+	status?: EngineStatus;
+}
+
 /**
  * Run one bonus search lane (TinyFish / FireCrawl / Parallel) and mirror its
  * outcome into the live TUI provider row. All three lanes share this shape:
  * call the client, map results into SearchResult, degrade to an empty result
- * set on error, and report ok/empty-by-count to the TUI once settled.
+ * set on error, and report the outcome to the TUI once settled: the client's
+ * own `status` when it gives one, otherwise ok/empty by count.
  */
 function runBonusSearchLane(
 	source: BonusLaneSource,
 	search: () => Promise<{
 		results: BonusLaneResult[];
 		latencyMs: number;
+		status?: EngineStatus;
 	} | null>,
 	setProvider: (id: string, update: Partial<SearchProviderProgress>) => void,
-): Promise<{ source: BonusLaneSource; results: SearchResult[] }> {
-	const promise = (async () => {
+): Promise<BonusLaneOutcome> {
+	const promise = (async (): Promise<BonusLaneOutcome> => {
 		try {
 			const r = await search();
 			return {
@@ -183,17 +191,24 @@ function runBonusSearchLane(
 					snippet: item.snippet,
 					domain: item.domain,
 				})),
+				status: r?.status,
 			};
 		} catch {
-			return { source, results: [] as SearchResult[] };
+			return { source, results: [] };
 		}
 	})();
 	void promise.then((res) => {
-		setProvider(source, {
-			status: res.results.length > 0 ? "ok" : "empty",
-			count: res.results.length,
+		const count = res.results.length;
+		const row = providerFromEngineStatus(source, source, {
+			count,
+			status: res.status ?? bonusEngineStatus(count, true),
 			latencyMs: 0,
-			detail: res.results.length > 0 ? undefined : "0 results",
+		});
+		setProvider(source, {
+			status: row.status,
+			count,
+			latencyMs: 0,
+			detail: row.status === "empty" ? "0 results" : row.detail,
 		});
 	});
 	return promise;
@@ -947,7 +962,7 @@ export function registerWebsearchTool(
 				| { results: SearchResult[] }
 				| undefined;
 			const firecrawlResult = result.firecrawl as
-				| { results: SearchResult[] }
+				| BonusLaneOutcome
 				| undefined;
 			const parallelResult = result.parallel as
 				| { results: SearchResult[] }
@@ -1037,10 +1052,12 @@ export function registerWebsearchTool(
 					...engineStatus,
 					firecrawl: {
 						count: firecrawlResults.length,
-						status: bonusEngineStatus(
-							firecrawlResults.length,
-							firecrawlResult !== undefined,
-						),
+						status:
+							firecrawlResult?.status ??
+							bonusEngineStatus(
+								firecrawlResults.length,
+								firecrawlResult !== undefined,
+							),
 						latencyMs: 0,
 					},
 				};

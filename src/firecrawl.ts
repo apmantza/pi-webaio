@@ -5,8 +5,11 @@
  * For higher rate limits, set `FIRECRAWL_API_KEY` in `~/.piwebaio/config`,
  * `~/.piwebaio/.env`, or the environment.
  *
- * Search API:  POST https://api.firecrawl.dev/v1/search  body: { query, limit }
- * Scrape API:  POST https://api.firecrawl.dev/v1/scrape  body: { url, formats }
+ * Search API:  POST https://api.firecrawl.dev/v2/search  body: { query, limit }
+ *   response: { success, data: { web: [{ title, url, description }] } }
+ * Scrape API:  POST https://api.firecrawl.dev/v2/scrape  body: { url, formats }
+ *   response: { success, data: { markdown, rawHtml, metadata } }
+ *   v2 may serve a cached copy up to 2 days old (its default `maxAge`).
  *
  * Rate-limit handling: 429 responses trigger an in-memory cooldown so
  * subsequent requests are skipped until the cooldown expires.
@@ -17,6 +20,7 @@
 import { debug } from "./debug.ts";
 import { resolveFirecrawlConfigKey } from "./config.ts";
 import { stripWww } from "./domain.ts";
+import type { EngineStatus } from "./search.ts";
 
 // ─── Rate-limit cooldown (in-memory) ───────────────────────────────
 
@@ -34,6 +38,63 @@ function recordRateLimit(retryAfterSeconds = 600): void {
 		"firecrawl",
 		`rate-limited for ${retryAfterSeconds}s (until ${new Date(rateLimitedUntil).toISOString()})`,
 	);
+}
+
+/** Reset the rate-limit cooldown (used by tests). */
+export function resetFirecrawlRateLimit(): void {
+	rateLimitedUntil = 0;
+}
+
+/** Longest cooldown a server hint may ask for. */
+const MAX_COOLDOWN_SECONDS = 24 * 60 * 60;
+
+/** A usable wait in seconds, or undefined when the server's hint is not one. */
+function validRetryAfter(value: unknown): number | undefined {
+	return typeof value === "number" && value > 0
+		? Math.min(value, MAX_COOLDOWN_SECONDS)
+		: undefined;
+}
+
+/** Parse a `Retry-After` header: delta-seconds or an HTTP date. */
+function parseRetryAfterHeader(value: string | null): number | undefined {
+	if (!value) return undefined;
+	const seconds = Number(value);
+	return validRetryAfter(
+		Number.isNaN(seconds)
+			? Math.ceil((Date.parse(value) - Date.now()) / 1000)
+			: seconds,
+	);
+}
+
+/**
+ * Enter the rate-limit cooldown after a 429. The wait comes from the
+ * `Retry-After` header, then a `retry_after_seconds` body field, then the
+ * 10min default: Firecrawl documents neither hint for these endpoints.
+ */
+async function handleRateLimitResponse(res: Response): Promise<void> {
+	let retryAfter = parseRetryAfterHeader(res.headers.get("retry-after"));
+	if (retryAfter === undefined) {
+		try {
+			const body = (await res.json()) as { retry_after_seconds?: unknown };
+			retryAfter = validRetryAfter(body.retry_after_seconds);
+		} catch {
+			/* ignore parse error */
+		}
+	}
+	recordRateLimit(retryAfter);
+}
+
+/** Describe a non-ok response, with the API's error code when it sends one. */
+async function describeHttpFailure(res: Response): Promise<string> {
+	let code: unknown;
+	try {
+		code = ((await res.json()) as { code?: unknown }).code;
+	} catch {
+		/* no JSON body */
+	}
+	return typeof code === "string" && /^\w{1,64}$/.test(code)
+		? `HTTP ${res.status} (${code})`
+		: `HTTP ${res.status}`;
 }
 
 // ─── API key resolution ────────────────────────────────────────────
@@ -60,23 +121,34 @@ export interface FirecrawlSearchResult {
 	domain: string;
 }
 
+interface FirecrawlRawSearchResult {
+	title?: string;
+	url?: string;
+	description?: string;
+}
+
 /**
  * Search via Firecrawl Search API.
  * Works keyless (rate-limited) or with an API key for higher limits.
+ * Never throws: a failure yields no results plus the `status` that caused it.
  */
 export async function searchFirecrawl(
 	query: string,
 	options: { maxResults?: number } = {},
-): Promise<{ results: FirecrawlSearchResult[]; latencyMs: number } | null> {
+): Promise<{
+	results: FirecrawlSearchResult[];
+	latencyMs: number;
+	status: EngineStatus;
+}> {
 	// Skip if rate-limited
 	if (isFirecrawlRateLimited()) {
 		debug("firecrawl", "search skipped: rate-limited cooldown");
-		return { results: [], latencyMs: 0 };
+		return { results: [], latencyMs: 0, status: "cooled_down" };
 	}
 
 	const start = Date.now();
 	try {
-		const res = await fetch("https://api.firecrawl.dev/v1/search", {
+		const res = await fetch("https://api.firecrawl.dev/v2/search", {
 			method: "POST",
 			headers: buildHeaders(),
 			body: JSON.stringify({
@@ -88,37 +160,27 @@ export async function searchFirecrawl(
 
 		// Handle 429 rate-limit
 		if (res.status === 429) {
-			let retryAfter = 600;
-			try {
-				const body = (await res.json()) as { retry_after_seconds?: number };
-				if (body.retry_after_seconds) retryAfter = body.retry_after_seconds;
-			} catch {
-				/* ignore parse error */
-			}
-			recordRateLimit(retryAfter);
-			return { results: [], latencyMs };
+			await handleRateLimitResponse(res);
+			return { results: [], latencyMs, status: "quota" };
 		}
 
 		if (!res.ok) {
-			debug("firecrawl", `search HTTP ${res.status}`);
-			return { results: [], latencyMs };
+			debug("firecrawl", `search ${await describeHttpFailure(res)}`);
+			return { results: [], latencyMs, status: `http_${res.status}` };
 		}
 
 		const body = (await res.json()) as {
 			success: boolean;
-			data?: Array<{
-				title?: string;
-				url?: string;
-				description?: string;
-			}>;
+			data?: { web?: FirecrawlRawSearchResult[] };
 		};
 
-		if (!body.success || !Array.isArray(body.data)) {
-			debug("firecrawl", "search returned no data array");
-			return { results: [], latencyMs };
+		const items = body.data?.web;
+		if (!body.success || !Array.isArray(items)) {
+			debug("firecrawl", "search returned no data.web array");
+			return { results: [], latencyMs, status: "error" };
 		}
 
-		const results = body.data
+		const results = items
 			.map((r) => ({
 				title: (r.title ?? "").trim(),
 				url: (r.url ?? "").trim(),
@@ -131,14 +193,18 @@ export async function searchFirecrawl(
 			"firecrawl",
 			`search returned ${results.length} results in ${latencyMs}ms`,
 		);
-		return { results, latencyMs };
+		return {
+			results,
+			latencyMs,
+			status: results.length > 0 ? "ok" : "empty",
+		};
 	} catch (err) {
 		const latencyMs = Date.now() - start;
 		debug(
 			"firecrawl",
 			`search error: ${String(err instanceof Error ? err.message : err)}`,
 		);
-		return { results: [], latencyMs };
+		return { results: [], latencyMs, status: "error" };
 	}
 }
 
@@ -149,7 +215,24 @@ export interface FirecrawlScrapeResult {
 	title?: string;
 	description?: string;
 	markdown?: string;
+	rawHtml?: string;
 	language?: string;
+}
+
+/** A scrape either yields the page or says why it did not. */
+export type FirecrawlScrapeOutcome =
+	| ({ ok: true } & FirecrawlScrapeResult)
+	| { ok: false; error: string };
+
+/** v2 metadata fields may repeat, in which case they arrive as an array. */
+type MetadataText = string | string[] | null;
+
+/** First non-empty string of a metadata field. */
+function firstText(value: MetadataText | undefined): string | undefined {
+	const values = Array.isArray(value) ? value : [value];
+	return values
+		.map((v) => (typeof v === "string" ? v.trim() : ""))
+		.find((v) => v !== "");
 }
 
 /**
@@ -158,16 +241,16 @@ export interface FirecrawlScrapeResult {
  */
 export async function fetchFirecrawl(
 	url: string,
-	options: { formats?: Array<"markdown" | "html"> } = {},
-): Promise<FirecrawlScrapeResult | null> {
+	options: { formats?: Array<"markdown" | "rawHtml"> } = {},
+): Promise<FirecrawlScrapeOutcome> {
 	// Skip if rate-limited
 	if (isFirecrawlRateLimited()) {
 		debug("firecrawl", "scrape skipped: rate-limited cooldown");
-		return null;
+		return { ok: false, error: "rate-limited (cooling down)" };
 	}
 
 	try {
-		const res = await fetch("https://api.firecrawl.dev/v1/scrape", {
+		const res = await fetch("https://api.firecrawl.dev/v2/scrape", {
 			method: "POST",
 			headers: buildHeaders(),
 			body: JSON.stringify({
@@ -178,31 +261,25 @@ export async function fetchFirecrawl(
 
 		// Handle 429 rate-limit
 		if (res.status === 429) {
-			let retryAfter = 600;
-			try {
-				const body = (await res.json()) as { retry_after_seconds?: number };
-				if (body.retry_after_seconds) retryAfter = body.retry_after_seconds;
-			} catch {
-				/* ignore parse error */
-			}
-			recordRateLimit(retryAfter);
-			return null;
+			await handleRateLimitResponse(res);
+			return { ok: false, error: "rate-limited (HTTP 429)" };
 		}
 
 		if (!res.ok) {
-			debug("firecrawl", `scrape HTTP ${res.status}`);
-			return null;
+			const error = await describeHttpFailure(res);
+			debug("firecrawl", `scrape ${error}`);
+			return { ok: false, error };
 		}
 
 		const body = (await res.json()) as {
 			success: boolean;
 			data?: {
 				markdown?: string;
-				html?: string;
+				rawHtml?: string;
 				metadata?: {
-					title?: string;
-					description?: string;
-					language?: string;
+					title?: MetadataText;
+					description?: MetadataText;
+					language?: MetadataText;
 					sourceURL?: string;
 				};
 			};
@@ -210,22 +287,22 @@ export async function fetchFirecrawl(
 
 		if (!body.success || !body.data) {
 			debug("firecrawl", "scrape returned no data");
-			return null;
+			return { ok: false, error: "response carried no data" };
 		}
 
 		return {
+			ok: true,
 			url: body.data.metadata?.sourceURL ?? url,
-			title: body.data.metadata?.title,
-			description: body.data.metadata?.description,
+			title: firstText(body.data.metadata?.title),
+			description: firstText(body.data.metadata?.description),
 			markdown: body.data.markdown,
-			language: body.data.metadata?.language,
+			rawHtml: body.data.rawHtml,
+			language: firstText(body.data.metadata?.language),
 		};
 	} catch (err) {
-		debug(
-			"firecrawl",
-			`scrape error: ${String(err instanceof Error ? err.message : err)}`,
-		);
-		return null;
+		const error = String(err instanceof Error ? err.message : err);
+		debug("firecrawl", `scrape error: ${error}`);
+		return { ok: false, error };
 	}
 }
 
