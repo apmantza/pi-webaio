@@ -12,6 +12,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer } from "node:net";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -28,17 +29,19 @@ const ROOT = join(__dirname, "..");
  *   notify(method, params)                       (no id, fire-and-forget)
  *   kill()
  */
-function spawnMcpServer() {
+function spawnMcpServer(env = {}) {
 	const binPath = join(ROOT, "bin", "pi-webaio-mcp.mjs");
 	const proc = spawn(process.execPath, [binPath], {
 		stdio: ["pipe", "pipe", "inherit"],
-		env: { ...process.env },
+		env: { ...process.env, ...env },
 	});
 
 	let buffer = "";
 	let nextId = 1;
 	/** Map<id, {resolve, reject}> */
 	const pending = new Map();
+	/** What the server sent without being asked. */
+	const notifications = [];
 
 	proc.stdout.on("data", (chunk) => {
 		buffer += chunk.toString("utf8");
@@ -53,6 +56,7 @@ function spawnMcpServer() {
 			} catch {
 				continue;
 			}
+			if (msg.id === undefined) notifications.push(msg);
 			// Only handle responses (messages with an id).
 			if (msg.id !== undefined && pending.has(msg.id)) {
 				const { resolve, reject } = pending.get(msg.id);
@@ -65,6 +69,7 @@ function spawnMcpServer() {
 
 	function request(method, params = {}) {
 		const id = nextId++;
+		request.lastId = id;
 		return new Promise((resolve, reject) => {
 			pending.set(id, { resolve, reject });
 			proc.stdin.write(
@@ -84,7 +89,7 @@ function spawnMcpServer() {
 		try { proc.kill(); } catch { /* ignore */ }
 	}
 
-	return { request, notify, kill };
+	return { request, notify, notifications, kill };
 }
 
 // ─── Shared handshake ─────────────────────────────────────────────────────
@@ -226,4 +231,128 @@ test("MCP server calls aio-webquery against fixture corpus (offline)", async () 
 	} finally {
 		client.kill();
 	}
+});
+
+// ─── Parity with pi and the SDK ───────────────────────────────────────────
+// Recurrence prevented (audit, 2026-12): this adapter passed on `content` alone, so
+// a failed fetch read as a success, a cancelled call kept its connection, and a
+// search without a query searched the web for "undefined".
+
+const PRIVATE = "https://10.0.0.1/";
+
+async function withServer(env, run) {
+	const client = spawnMcpServer(env);
+	try {
+		await doHandshake(client);
+		return await run(client);
+	} finally {
+		client.kill();
+	}
+}
+
+test("MCP server flags a failed tool call as an error", () =>
+	withServer({}, async (client) => {
+		const { result } = await client.request("tools/call", {
+			name: "aio-webfetch",
+			arguments: { url: PRIVATE },
+		});
+		assert.equal(result.isError, true);
+		assert.match(result.content[0].text, /blocked_ssrf/);
+	}));
+
+test("MCP server refuses arguments that do not fit the tool's schema", () =>
+	withServer({}, async (client) => {
+		for (const [name, args, says] of [
+			["aio-websearch", {}, /query/],
+			["aio-webquery", { query: "x", topK: "many" }, /topK/],
+			["aio-websearch", { query: "x", source: "nowhere" }, /source/],
+		]) {
+			const { result } = await client.request("tools/call", { name, arguments: args });
+			assert.equal(result.isError, true, `${name} ${JSON.stringify(args)}`);
+			assert.match(result.content[0].text, /Invalid arguments/);
+			assert.match(result.content[0].text, says);
+		}
+	}));
+
+test("MCP server stops the work of a cancelled call", async () => {
+	// Accepts connections and never answers, so only a cancel closes them.
+	const closed = Promise.withResolvers();
+	const opened = Promise.withResolvers();
+	const hanging = createServer((socket) => {
+		opened.resolve();
+		socket.on("error", () => {});
+		socket.on("data", () => {});
+		socket.on("close", () => closed.resolve(Date.now()));
+	});
+	await new Promise((done) => hanging.listen(0, "127.0.0.1", done));
+	try {
+		await withServer({ WEBAIO_SSRF_ALLOW_RANGES: "127.0.0.0/8" }, async (client) => {
+			void client.request("tools/call", {
+				name: "aio-webfetch",
+				arguments: { url: `https://127.0.0.1:${hanging.address().port}/`, mode: "fast" },
+			});
+			const requestId = client.request.lastId;
+			await opened.promise;
+			const at = Date.now();
+			client.notify("notifications/cancelled", { requestId });
+			const timer = setTimeout(() => closed.reject(new Error("still connected 3 s after the cancel")), 3000);
+			await closed.promise;
+			clearTimeout(timer);
+			assert.ok(Date.now() - at < 3000);
+		});
+	} finally {
+		hanging.close();
+	}
+});
+
+test("MCP server reports progress when the client asks for it, always forwards", () =>
+	withServer({}, async (client) => {
+		const urls = [1, 2, 3].map((n) => `https://10.0.0.${n}/`);
+		await client.request("tools/call", { name: "aio-webfetch", arguments: { urls } });
+		const progress = () => client.notifications.filter((n) => n.method === "notifications/progress");
+		assert.equal(progress().length, 0, "none without a progress token");
+		await client.request("tools/call", {
+			name: "aio-webfetch",
+			arguments: { urls },
+			_meta: { progressToken: "p1" },
+		});
+		const seen = progress().map(({ params }) => params);
+		assert.ok(seen.length > 0, "progress was sent");
+		assert.ok(seen.every((p) => p.progressToken === "p1" && p.total === 3), JSON.stringify(seen));
+		assert.deepEqual(
+			seen.map((p) => p.progress),
+			[...new Set(seen.map((p) => p.progress))].sort((a, b) => a - b),
+			"each is more than the last",
+		);
+	}));
+
+test("MCP server hands the client each tool's guidelines", () =>
+	withServer({}, async (client) => {
+		const { result } = await client.request("initialize", {
+			protocolVersion: "2024-11-05",
+			clientInfo: { name: "test-client", version: "0.0.0" },
+			capabilities: {},
+		});
+		for (const name of ["aio-websearch", "aio-webfetch", "aio-webresearch"]) {
+			assert.ok(result.instructions?.includes(name), name);
+		}
+		// Claude Code cuts a server's instructions at 2 KB.
+		assert.ok(result.instructions.length <= 2048, `${result.instructions.length} characters`);
+	}));
+
+test("MCP server sends typed results only when asked to", async () => {
+	// Several clients show the model a typed result INSTEAD of the text, which would
+	// swap a trimmed answer for whole pages.
+	const call = (env) =>
+		withServer(env, async (client) => ({
+			tools: (await client.request("tools/list")).result.tools,
+			ok: (await client.request("tools/call", { name: "aio-webresult", arguments: { id: "none" } })).result,
+		}));
+	const plain = await call({});
+	assert.ok(plain.tools.every((tool) => !("outputSchema" in tool)));
+	assert.ok(!("structuredContent" in plain.ok));
+	const typed = await call({ PI_WEBAIO_MCP_STRUCTURED: "1" });
+	assert.ok(typed.tools.every((tool) => tool.outputSchema?.type === "object"));
+	assert.equal(typed.ok.structuredContent.ok, false);
+	assert.equal(typeof typed.ok.structuredContent.error.code, "string");
 });

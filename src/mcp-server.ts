@@ -15,7 +15,7 @@ import {
 	CallToolRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 
-import { initRuntime, listTools, runToolFull } from "./sdk.ts";
+import { initRuntime, isTool, listTools, runToolFull, type ToolInfo } from "./sdk.ts";
 import { redactSecrets } from "./redact.ts";
 import { installCrashGuard } from "./crash-guard.ts";
 
@@ -80,6 +80,40 @@ function readPackageVersion(): string {
 	return "0.0.0";
 }
 
+/**
+ * What pi puts in its system prompt, for the client to put in its own. MCP has no
+ * per-tool place for it.
+ */
+function instructionsOf(tools: ToolInfo[]): string {
+	return tools
+		.map((t) => `${t.name}: ${t.promptGuidelines.join(" ")}`)
+		.join("\n");
+}
+
+/**
+ * Turns a tool's updates into MCP progress. The protocol wants a number that grows
+ * with each message, so spinner ticks and updates that count nothing are left out.
+ */
+function progressReporter(
+	send: (progress: { progress: number; total: number; message?: string }) => void,
+): (update: unknown) => void {
+	let last = 0;
+	return (update) => {
+		const { content, details } = update as {
+			content?: Array<{ text?: string }>;
+			details?: Record<string, unknown>;
+		};
+		const { ok, err, completed, total, items } = details ?? {};
+		const done =
+			typeof ok === "number" && typeof err === "number" ? ok + err : completed;
+		const of = typeof total === "number" ? total : Array.isArray(items) ? items.length : undefined;
+		if (typeof done !== "number" || of === undefined || done <= last) return;
+		last = done;
+		const message = content?.[0]?.text?.split("\n", 1)[0];
+		send({ progress: done, total: of, ...(message ? { message: redactSecrets(message) } : {}) });
+	};
+}
+
 // ─── MCP server ────────────────────────────────────────────────────────────
 
 export async function startMcpServer(): Promise<void> {
@@ -87,33 +121,27 @@ export async function startMcpServer(): Promise<void> {
 	// verticals (the pi-extension parity this adapter previously skipped).
 	await initRuntime();
 
-	const tools = listTools().map((t) => ({
+	const infos = listTools();
+	const typed = process.env.PI_WEBAIO_MCP_STRUCTURED === "1";
+	const tools = infos.map((t) => ({
 		name: t.name,
 		description: t.description,
 		inputSchema: sanitizeJsonSchema(t.parameters),
+		...(typed ? { outputSchema: t.outputSchema } : {}),
 	}));
-	const toolMap = new Map(tools.map((t) => [t.name, t]));
 
 	const server = new Server(
 		{ name: "pi-webaio", version: readPackageVersion() },
-		{ capabilities: { tools: {} } },
+		{ capabilities: { tools: {} }, instructions: instructionsOf(infos) },
 	);
 
-	// tools/list — enumerate all seven tools with their JSON Schema.
-	server.setRequestHandler(ListToolsRequestSchema, async () => ({
-		tools: tools.map((t) => ({
-			name: t.name,
-			description: t.description,
-			inputSchema: t.inputSchema,
-		})),
-	}));
+	// tools/list — enumerate all eight tools with their JSON Schema.
+	server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
 
 	// tools/call — dispatch to the matching tool's execute function.
-	// biome-ignore lint/suspicious/noExplicitAny: MCP SDK request type not re-exported as named type
-	server.setRequestHandler(CallToolRequestSchema, async (request: any) => {
+	server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
 		const name = request.params.name;
-		const tool = toolMap.get(name);
-		if (!tool) {
+		if (!isTool(name)) {
 			return {
 				isError: true,
 				content: [{ type: "text", text: `Unknown tool: ${name}` }],
@@ -123,12 +151,32 @@ export async function startMcpServer(): Promise<void> {
 		const params = request.params.arguments ?? {};
 
 		try {
-			// onUpdate progress callbacks are no-ops in MCP context.
-			const result = await runToolFull(name, params);
-			// result.content is already [{type:"text", text}] — pass through.
+			const token = request.params._meta?.progressToken;
+			const result = (await runToolFull(name, params, {
+				signal: extra.signal,
+				...(token === undefined
+					? {}
+					: {
+							onUpdate: progressReporter((progress) => {
+								extra
+									.sendNotification({
+										method: "notifications/progress",
+										params: { progressToken: token, ...progress },
+									})
+									.catch(() => {}); // the client is gone; the call ends with it
+							}),
+						}),
+			})) as {
+				content: Array<{ type: "text"; text: string }>;
+				isError?: boolean;
+				structuredContent?: Record<string, unknown>;
+			};
 			return {
-				content: (result as { content: Array<{ type: string; text: string }> })
-					.content,
+				content: result.content,
+				...(result.isError ? { isError: true } : {}),
+				...(typed && result.structuredContent
+					? { structuredContent: result.structuredContent }
+					: {}),
 			};
 		} catch (err: unknown) {
 			const msg = err instanceof Error ? err.message : String(err);

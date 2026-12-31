@@ -163,12 +163,15 @@ async function execute(
 	opts: RunToolOptions,
 ): Promise<unknown> {
 	const tool = await loadTool(name);
+	// Imported here: only a call needs the schema compiler.
+	const { validParams } = await import("./tools/validate-params.ts");
+	const valid = validParams(tool.name as ToolName, params);
 	return runInCallContext(
 		{ providers: opts.providers, policy: opts.policy },
 		() =>
 			tool.execute(
 				`sdk-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-				params,
+				valid,
 				opts.signal,
 				opts.onUpdate,
 			),

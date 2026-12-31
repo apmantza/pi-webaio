@@ -98,9 +98,20 @@ implements only the `pi.registerTool()` interface. No tool logic is duplicated.
 - TypeBox schemas are passed through as plain JSON Schema (TypeBox `$schema` /
   `$id` metadata is stripped; structural keywords like `type`, `properties`,
   `description`, `default`, `minimum` are preserved).
-- Progress callbacks (`onUpdate`) are no-ops; MCP clients receive the final
-  text result.
-- Errors are returned as `isError: true` with the tool's user-facing error
-  summary (same `FetchError` formatting the pi extension uses).
+- Arguments are checked against the tool's schema first. A number or boolean sent
+  as text (`"5"`) is converted; anything else that does not fit is refused, naming
+  the argument.
+- A failed call, such as a blocked page, is returned as `isError: true` with the
+  tool's user-facing error summary (same `FetchError` formatting the pi extension
+  uses).
+- Cancelling a call (`notifications/cancelled`) stops its work.
+- A client that sends a `progressToken` gets `notifications/progress` for pages
+  read, out of the total (`aio-webfetch` with several `urls`, `aio-webpull`).
+- The usage guidelines pi puts in its system prompt are sent as the server's
+  `instructions`.
+- **Typed results are off by default.** Set `PI_WEBAIO_MCP_STRUCTURED=1` to get
+  each tool's `outputSchema` and the typed fields as `structuredContent`. Some
+  clients show the model those fields *instead of* the text, and they can hold up to
+  1 MB of page content. Scripts are better served by `pi-webaio/sdk`.
 - **stdout is exclusively the MCP protocol channel** — diagnostics go to
   stderr.

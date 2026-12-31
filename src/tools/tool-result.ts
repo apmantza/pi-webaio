@@ -46,6 +46,15 @@ type Execute = (
 	onUpdate?: (update: unknown) => void,
 ) => Promise<unknown>;
 
+/** The caller passed arguments the tool does not take. */
+export class InvalidArgumentsError extends Error {
+	readonly code = "invalid_option";
+	constructor(message: string) {
+		super(message);
+		this.name = "InvalidArgumentsError";
+	}
+}
+
 /** The most page text one call hands to a script, across all its pages. */
 const MAX_CONTENT_BYTES = 1024 * 1024;
 
@@ -136,6 +145,9 @@ export function toolErrorFrom(err: unknown): ToolError {
 	);
 	if (err instanceof PolicyBlockedError) {
 		return { code: "policy_blocked", message, retryable: false };
+	}
+	if (err instanceof InvalidArgumentsError) {
+		return { code: "invalid_option", message, retryable: false };
 	}
 	const { code, retryable } = classifyError(err, { url: "" });
 	return code === "unknown"

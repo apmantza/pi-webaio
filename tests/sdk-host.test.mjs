@@ -12,7 +12,7 @@
 import { strict as assert } from "node:assert";
 import * as childProcess from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, beforeEach, mock, test } from "node:test";
@@ -23,6 +23,8 @@ process.env.HOME = home;
 process.env.PARALLEL_API_KEY = "machine-key";
 process.env.GITHUB_TOKEN = "owner-token"; // read once, by the first GitHub call
 process.env.PATH = join(home, "no-bin"); // no gh, git or Chrome
+// Nor may a 404 of the stubbed network be tried again in a browser, which would ask the live address.
+process.env.PI_WEBAIO_404_BROWSER_ESCALATION = "0";
 
 const SITE = "https://93.184.216.34";
 /** Set per test: how the stubbed network answers. */
@@ -337,8 +339,11 @@ test("a cancelled pull keeps its pages and resumes the rest", async () => {
 	}
 
 	stall = false;
-	const rest = await call("aio-webpull", params);
+	const progress = [];
+	const rest = await call("aio-webpull", params, { onUpdate: ({ details }) => progress.push(details) });
 	assert.equal(rest.result.ok, true);
+	const { ok, err, total } = progress.findLast((details) => details.stage === "stream");
+	assert.equal(ok + err, total, "the count of a resumed pull ends at its total");
 	assert.ok(rest.result.files.some((f) => f.includes("p2")), "p2 was fetched on resume");
 });
 
@@ -616,4 +621,74 @@ test("a tool that failed to load is loaded again on the next call", async () => 
 			if (/disk hiccup/.test(err.message)) throw err;
 		});
 	});
+});
+
+test("arguments are checked before a tool runs, and never bent when they already fit", async () => {
+	const { validParams } = await import("../src/tools/validate-params.ts");
+	requests.length = 0;
+	const { result, text } = await callTool("aio-websearch", {});
+	assert.deepEqual([result.error.code, result.error.retryable], ["invalid_option", false]);
+	assert.match(text, /query/);
+	assert.equal(requests.length, 0, "nothing was sent");
+
+	const given = { query: "x", max: "5", prefetch: 1, source: null };
+	assert.deepEqual(validParams("aio-websearch", given), { query: "x", max: 5, prefetch: 1 });
+	assert.deepEqual(given, { query: "x", max: "5", prefetch: 1, source: null }, "the caller's object is left alone");
+	assert.throws(() => validParams("aio-webresearch", { query: "x", maxSources: 99 }), /maxSources must be <= 12/);
+	// A model that fills in every option writes "" for the ones it does not want.
+	assert.deepEqual(validParams("aio-websearch", { query: "x", source: "", type: "" }), { query: "x" });
+	// Converted, a null pattern would be "", which matches every page of the pull.
+	assert.throws(
+		() => validParams("aio-webpull", { url: SITE, routes: [{ pattern: null, mode: "browser" }] }),
+		/routes\/0\/pattern must be string/,
+	);
+	const rules = [{ domains: ["a.com"], weight: 9 }];
+	assert.deepEqual(validParams("aio-websearch", { query: "x", goggles: rules }).goggles, rules);
+	assert.equal((await callTool("aio-webfetch", {})).result.error.code, "invalid_option");
+});
+
+test("a batch counts each page as it is read", async () => {
+	network = () => new Response(`<h1>Page</h1><p>${"Words to read. ".repeat(40)}</p>`, { headers: { "content-type": "text/html" } });
+	const counts = [];
+	const { result } = await callTool(
+		"aio-webfetch",
+		{ urls: [`${SITE}/count-a`, `${SITE}/count-b`], mode: "fast" },
+		{ onUpdate: ({ details }) => counts.push(details.completed) },
+	);
+	assert.equal(result.ok, true);
+	assert.ok(counts.includes(1) && counts.includes(2), JSON.stringify(counts));
+});
+
+test("a pull counts the pages it gives up on", async () => {
+	network = async (url) => {
+		const { origin, pathname } = new URL(url);
+		const res = origin !== new URL(SITE).origin || pathname === "/gone"
+			? new Response("no", { status: 404 })
+			: pathname === "/"
+				? new Response(`<h1>Home</h1><p>${"Text about levers. ".repeat(40)}</p>`, { headers: { "content-type": "text/html" } })
+				: new Response(["/", "/gone"].map((p) => `<url><loc>${SITE}${p}</loc></url>`).join(""), { headers: { "content-type": "application/xml" } });
+		return Object.defineProperty(res, "url", { value: url });
+	};
+	const progress = [];
+	const { result } = await callTool("aio-webpull", { url: SITE, out: "gives-up", mode: "fast", max: 2 }, { onUpdate: ({ details }) => progress.push(details) });
+	assert.equal(result.failed, 1);
+	const { ok, err, total } = progress.findLast((details) => details.stage === "stream");
+	assert.deepEqual([ok, err, total], [1, 1, 2]);
+});
+
+test("a pull names the page it could not save", async () => {
+	network = async (url) => {
+		const isPage = new URL(url).pathname === "/";
+		const body = isPage ? `<h1>Home</h1><p>${"Text about levers. ".repeat(40)}</p>` : `<url><loc>${SITE}/</loc></url>`;
+		const res = new Response(body, { headers: { "content-type": isPage ? "text/html" : "application/xml" } });
+		return Object.defineProperty(res, "url", { value: url });
+	};
+	const params = { url: SITE, out: "unsaved", mode: "fast", max: 1 };
+	const { result: saved } = await callTool("aio-webpull", params);
+	const file = join(saved.outDir, "index.md");
+	rmSync(file);
+	mkdirSync(file); // a folder in the page's place
+	const { result } = await callTool("aio-webpull", params);
+	assert.equal(result.failed, 1);
+	assert.match(result.errors[0].message, /EISDIR/);
 });

@@ -102,6 +102,7 @@ const gogglesSchema: JsonSchema = {
 			type: "object",
 			patternProperties: { "^.*$": {} },
 		},
+		{ type: "array", items: { type: "object" } },
 	],
 };
 
