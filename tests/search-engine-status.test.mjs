@@ -1,3 +1,4 @@
+import { runInCallContext } from "../src/call-context.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -260,7 +261,7 @@ test("searchWeb: keeps backward-compat count fields and adds a complete engineSt
 	assert.strictEqual(r.engineStatus.ddg.status, "ok");
 });
 
-// ─── Brave lane: Search API with a key, public page without ────────
+// ─── Brave lane: Search API with a key, not asked without ────────
 // A failing API call must stay visible and must not fall back to the page.
 
 // Never read the developer's own key: a real one would change which lane runs.
@@ -344,14 +345,48 @@ test("the Brave key is sent to Brave only", async () => {
 	}
 });
 
-test("without a key, Brave still reads the public results page", async () => {
-	const { result, braveCalls } = await searchWithBrave("brave keyless", {
-		text: '<div data-type="web"><a href="https://nodejs.org"><div class="search-snippet-title">Node.js</div></a></div>',
+// Recurrence prevented: every keyless search asked Brave's results page, which answers programs
+// with 429 and a captcha, and reported that as a used-up quota.
+for (const [name, key] of [["no", undefined], ["an empty", ""]]) {
+	test(`with ${name} key, Brave is not asked and not reported as failing`, async () => {
+		if (key !== undefined) process.env.BRAVE_API_KEY = key;
+		const { result, calls, braveCalls } = await searchWithBrave(`brave keyless ${name}`);
+		assert.deepEqual(braveCalls, []);
+		assert.equal(calls.length, 3, "the other engines are still asked");
+		assert.equal(result.engineStatus.brave.status, "disabled");
+		assert.doesNotMatch(engineStatusNotes(result.engineStatus).join(), /Brave/);
 	});
-	assert.equal(braveCalls.length, 1);
-	assert.equal(braveCalls[0].url.hostname, "search.brave.com");
-	assert.equal(braveCalls[0].headers["X-Subscription-Token"], undefined);
+}
+
+/** A host that holds the keys of `held` and answers as Brave's API. */
+const hostHolding = (sent, ...held) => ({
+	has: (provider) => held.includes(provider),
+	fetch: async (provider, request) => {
+		sent.push({ provider, request });
+		return { status: 200, body: API_BODY };
+	},
+});
+
+// Recurrence prevented: asking Brave past the host sends a request without a key, or bills the machine's owner.
+test("a host that holds the Brave key makes the request itself", async () => {
+	const sent = [];
+	const { result, braveCalls } = await runInCallContext({ providers: hostHolding(sent, "brave") }, () =>
+		searchWithBrave("brave host key"),
+	);
+	assert.deepEqual(braveCalls, []);
+	assert.deepEqual(sent.map(({ provider }) => provider), ["brave"]);
+	assert.equal(new URL(sent[0].request.url).hostname, "api.search.brave.com");
 	assert.equal(result.braveCount, 1);
+});
+
+test("under a host without a Brave key, the machine's own key is not used", async () => {
+	process.env.BRAVE_API_KEY = "brave-key-value-1";
+	const sent = [];
+	const { result, braveCalls } = await runInCallContext({ providers: hostHolding(sent, "tinyfish") }, () =>
+		searchWithBrave("brave host without key"),
+	);
+	assert.deepEqual([...braveCalls, ...sent], []);
+	assert.equal(result.engineStatus.brave.status, "disabled");
 });
 
 test("a rejected key shows as an HTTP error, with no scrape behind it", async () => {

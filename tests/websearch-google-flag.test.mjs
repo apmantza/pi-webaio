@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { setConfigDir } from "../src/config.ts";
 import { registerWebsearchTool } from "../src/tools/websearch.ts";
 import { buildEngineStatusMap } from "../src/search.ts";
+
+// A developer's own Brave key would add an engine to these searches.
+delete process.env.BRAVE_API_KEY;
+const configDir = mkdtempSync(join(tmpdir(), "piwebaio-google-flag-"));
+setConfigDir(configDir);
+after(() => rmSync(configDir, { recursive: true, force: true }));
 
 // Recurrence prevented: FireCrawl needs no key, so these tests asked it for real and its answers
 // changed which results came last.
@@ -221,12 +231,17 @@ test("websearch synthesizes HTTP engine timeouts when HTTP misses the response t
 	);
 	assert.equal(result.details.timedOut, true);
 	assert.equal(result.details.googleCount, 1);
-	for (const id of ["ddg", "brave", "yahoo", "bing"]) {
+	for (const id of ["ddg", "yahoo", "bing"]) {
 		assert.equal(result.details.engineStatus[id].status, "timeout");
 		assert.equal(result.details.engineStatus[id].latencyMs, 40);
 	}
 	assert.match(result.content[0].text, /Google:1/);
 	assert.match(result.content[0].text, /DDG: timed out after/);
+	// Recurrence prevented: an engine without a key, never asked, was reported as timed out.
+	assert.doesNotMatch(result.content[0].text, /Brave/);
+	const brave = result.details.providers.find(({ id }) => id === "brave");
+	assert.deepEqual([brave.status, brave.detail], ["skipped", "no API key"]);
+	assert.equal(result.structuredContent.engines.brave.status, "skipped");
 });
 
 test("websearch classifies searchReddit's own response-budget miss as timeout, not error", async () => {
@@ -423,4 +438,34 @@ test("websearch says why Reddit gave nothing", async () => {
 		},
 	);
 	assert.match(content[0].text, /Reddit: error \(block page \(network-security\)\)/);
+});
+
+// Recurrence prevented: without a key Brave was announced as searched, and reported as failed when the search broke.
+test("without a key, Brave is neither announced nor reported as failed", async () => {
+	const registered = [];
+	registerWebsearchTool(
+		{ registerTool: (tool) => registered.push(tool) },
+		{
+			searchFirecrawl: async () => ({
+				results: [{ title: "One", url: "https://example.com/one", snippet: "s", domain: "example.com" }],
+				latencyMs: 1,
+				status: "ok",
+			}),
+			loadGoggles: async () => ({ name: "test", rules: [] }),
+			searchWeb: async () => {
+				throw new Error("broken");
+			},
+		},
+	);
+	const updates = [];
+	const result = await registered[0].execute(
+		"test-call",
+		{ query: "brave-not-announced", google: false },
+		undefined,
+		(update) => updates.push(update.content[0].text),
+	);
+	assert.match(updates[0], /via DDG, Yahoo, Bing/);
+	assert.match(result.content[0].text, /DDG: network error/);
+	assert.doesNotMatch(result.content[0].text, /Brave/);
+	assert.equal(result.details.engineStatus.brave.status, "disabled");
 });

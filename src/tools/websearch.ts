@@ -28,6 +28,7 @@ import {
 	type EngineOutcome,
 	type EngineStatus,
 	type EngineStatusMap,
+	braveAvailable,
 } from "../search.ts";
 import { loadGoggles, type GogglesInput } from "../goggles.ts";
 import {
@@ -531,7 +532,13 @@ export function registerWebsearchTool(
 			else if (providerAvailableImpl("reddit")) redditStatus = "pending";
 			else
 				redditStatus = "unavailable (provider cooled down after recent failures)";
-			const engineNames = ["DDG", "Brave", "Yahoo", "Bing"];
+			const braveEnabled = braveAvailable();
+			const askedHttpEngines = braveEnabled
+				? ["ddg", "brave", "yahoo", "bing"]
+				: ["ddg", "yahoo", "bing"];
+			const engineNames = braveEnabled
+				? ["DDG", "Brave", "Yahoo", "Bing"]
+				: ["DDG", "Yahoo", "Bing"];
 			if (tinyfishAvailable()) engineNames.push("TinyFish");
 			engineNames.push("FireCrawl");
 			if (parallelAvailable()) engineNames.push("Parallel");
@@ -544,7 +551,12 @@ export function registerWebsearchTool(
 			// output is unchanged.
 			const liveProviders: SearchProviderProgress[] = [
 				{ id: "ddg", label: "DDG", status: "running" },
-				{ id: "brave", label: "Brave", status: "running" },
+				{
+					id: "brave",
+					label: "Brave",
+					status: braveEnabled ? "running" : "skipped",
+					detail: braveEnabled ? undefined : "no API key",
+				},
 				{ id: "yahoo", label: "Yahoo", status: "running" },
 				{ id: "bing", label: "Bing", status: "running" },
 				{
@@ -674,12 +686,7 @@ export function registerWebsearchTool(
 				},
 				() => {
 					const latencyMs = Date.now() - httpStartedAt;
-					const httpErrorOutcomes: EngineOutcome[] = [
-						"ddg",
-						"brave",
-						"yahoo",
-						"bing",
-					].map((id) => ({
+					const httpErrorOutcomes: EngineOutcome[] = askedHttpEngines.map((id) => ({
 						id: id as EngineOutcome["id"],
 						httpStatus: null,
 						count: 0,
@@ -1074,12 +1081,7 @@ export function registerWebsearchTool(
 							? `timeout (response budget ${responseTargetMs}ms; hard deadline ${searchDeadlineMs}ms)`
 							: "disabled (not attempted: Chrome not ready in budget)";
 				if (!httpResult) {
-					const httpTimeoutOutcomes: EngineOutcome[] = [
-						"ddg",
-						"brave",
-						"yahoo",
-						"bing",
-					].map((id) => ({
+					const httpTimeoutOutcomes: EngineOutcome[] = askedHttpEngines.map((id) => ({
 						id: id as EngineOutcome["id"],
 						httpStatus: null,
 						count: 0,

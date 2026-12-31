@@ -41,10 +41,9 @@ const CDP_ASSETS = [
 	"extractors/selectors.mjs",
 ];
 
-// Plain-HTTP search engines (mirrors enginesBase in src/search.ts).
+// Plain-HTTP search engines (enginesBase in src/search.ts, without Brave: it needs a key).
 export const SEARCH_ENGINES = [
 	{ id: "ddg", url: "https://html.duckduckgo.com/html/" },
-	{ id: "brave", url: "https://search.brave.com/" },
 	{ id: "yahoo", url: "https://search.yahoo.com/" },
 	{ id: "bing", url: "https://www.bing.com/" },
 ];
@@ -443,7 +442,7 @@ export async function probeSearchEngines(deps) {
 			status: "skipped",
 			required: false,
 			message: "network probe disabled",
-			hint: "re-run with --live to test DDG/Brave/Yahoo/Bing reachability",
+			hint: "re-run with --live to test DDG/Yahoo/Bing reachability",
 		};
 	}
 	const detail = [];
