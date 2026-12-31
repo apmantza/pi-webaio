@@ -14,6 +14,11 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Fixed
 
+- **Bing sometimes gave nothing.** It answers "There are no results" to some searches that it does
+  have results for (7 of 58 in our checks). It is now asked once more, within the same time limit.
+- **A refused redirect was reported as a connection error.** When a site without HTTPS redirected to a private
+  address, `aio-webfetch` said it could not connect and that a retry may help. It now says `blocked_ssrf`.
+
 ## [1.3.1] - 2026-12-31
 
 ### Fixed

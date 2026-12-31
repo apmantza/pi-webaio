@@ -202,7 +202,12 @@ async function loadPage(
 			proxy: options.proxy,
 			mode: "browser",
 			wreqSession: options.wreqSession,
-		}).catch(() => null);
+		}).catch((thrown) => {
+			// The browser got further than the first try and was led to a private
+			// address. That is the answer, not the first try's "could not connect".
+			if (isFetchError(thrown) && thrown.code === "blocked_ssrf") throw thrown;
+			return null;
+		});
 		if (inBrowser?.ok) result = inBrowser;
 	}
 	if (!result.ok) {

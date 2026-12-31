@@ -332,6 +332,9 @@ export function parseYahooResults(html: string): SearchResult[] {
 	return results;
 }
 
+/** On Bing's page that says "There are no results". */
+const BING_NONE = 'class="b_no"';
+
 function parseBingResults(html: string): SearchResult[] {
 	const { document } = parseHTML(html);
 	const results: SearchResult[] = [];
@@ -1340,18 +1343,30 @@ export async function searchWeb(
 			deadlineHandle = setTimeout(() => resolve(true), deadlineMs);
 			deadlineHandle.unref?.();
 		});
-		const attempt = (engine.fetch ?? fetchFn)(engine.url, {
+		const ask = (timeoutMs: number) => (engine.fetch ?? fetchFn)(engine.url, {
 			headers: { ...commonHeaders, ...engine.headers },
 			// Search probes favor freshness and bounded orchestration over transport
 			// persistence: a 429/5xx should surface as that engine's status within the
 			// response budget, not keep retrying after the public tool has returned.
 			maxRetries: 0,
-			timeoutMs: deadlineMs,
+			timeoutMs,
 			// No cookie-warm retries / Playwright / bot-ladder escalation: the
 			// per-engine deadline must be a real upper bound, not a race whose loser
 			// keeps a browser job running after aio-websearch has returned.
 			disableFallbacks: true,
-		})
+		});
+		// Bing now and then answers "There are no results" to a query it has ten
+		// for, and has them when asked again. The first answer stands when the
+		// second one fails or comes too late.
+		let first: Awaited<ReturnType<typeof ask>> = null;
+		const attempt = ask(deadlineMs)
+			.then(async (res) => {
+				if (engine.id !== "bing" || !res?.text.includes(BING_NONE)) return res;
+				first = res;
+				const left = deadlineMs - (Date.now() - start);
+				const second = left > 0 ? await ask(left).catch(() => null) : null;
+				return second?.status === 200 ? second : first;
+			})
 			.then((res) => ({
 				res,
 				timedOut: false as const,
@@ -1361,8 +1376,8 @@ export async function searchWeb(
 		return Promise.race([
 			attempt,
 			deadline.then(() => ({
-				res: null,
-				timedOut: true as const,
+				res: first,
+				timedOut: first === null,
 				err: undefined as unknown,
 			})),
 		]).then((outcome) => {
