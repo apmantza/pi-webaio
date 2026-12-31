@@ -20,6 +20,7 @@ import { spawn } from "node:child_process";
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { ghFetch, getGithubToken, ghFetchWithFallback } from "./github-api.ts";
+import { FENCE_OPEN, fenceClosePattern, findUnclosedFence } from "./prune-markdown.ts";
 import { BASE_TEMP } from "./session-store.ts";
 import { resolveBinary } from "./tools/utils.ts";
 import type { FetchOpts } from "./types.ts";
@@ -1083,10 +1084,42 @@ export function repoEntryCensus(paths: string[]): { files: number; dirs: number 
  * gives the agent immediate context about the repo without forcing a
  * second aio-webfetch round-trip.
  */
+const README_EXCERPT_CHARS = 2_500;
+const TAGS_ONLY = /^\s*(?:<[^>]*>\s*)+$/;
+const IMAGES_ONLY = /^\s*(?:\[?!\[[^\]]*\]\([^)]*\)(?:\]\([^)]*\))?\s*)+$/;
+
+/** The start of a README for a repo map: no layout tags or badge rows, cut at a line. */
+export function readmeExcerpt(readme: string, repoUrl: string): string {
+	const kept: string[] = [];
+	let fence: string | null = null;
+	let length = 0;
+	let cut = false;
+	for (const line of readme.replace(/\r\n?/g, "\n").split("\n")) {
+		if (fence) {
+			if (fenceClosePattern(fence).test(line)) fence = null;
+		} else {
+			fence = line.match(FENCE_OPEN)?.[1] ?? null;
+			if (TAGS_ONLY.test(line) || IMAGES_ONLY.test(line)) continue;
+			if (!line.trim() && !kept.at(-1)?.trim()) continue;
+		}
+		if (length + line.length > README_EXCERPT_CHARS) {
+			cut = true;
+			// A paragraph on one long line is cut inside it when little else was kept.
+			if (length < README_EXCERPT_CHARS / 2) kept.push(`${line.slice(0, README_EXCERPT_CHARS - length)}…`);
+			break;
+		}
+		kept.push(line);
+		length += line.length + 1;
+	}
+	const text = kept.join("\n").trim();
+	if (!cut) return text;
+	const open = findUnclosedFence(text);
+	return `${text}${open ? `\n${open.marker}` : ""}\n\n_(README continues; aio-webfetch ${repoUrl} for the rest)_`;
+}
+
 async function fetchReadmeExcerpt(
 	owner: string,
 	repo: string,
-	maxBytes = 8 * 1024,
 ): Promise<string | null> {
 	try {
 		const data = (await ghFetch(`/repos/${owner}/${repo}/readme`)) as {
@@ -1101,10 +1134,7 @@ async function fetchReadmeExcerpt(
 		} else {
 			text = data.content;
 		}
-		if (text.length > maxBytes) {
-			text = text.slice(0, maxBytes) + "\n\n... (truncated)";
-		}
-		return text.trim() || null;
+		return readmeExcerpt(text, `https://github.com/${owner}/${repo}`) || null;
 	} catch {
 		return null;
 	}
@@ -1671,12 +1701,11 @@ async function mapGitHubRepoFull(
 		allUrls.push(...urls);
 	}
 
-	// 3. Fetch README excerpt (first 8KB) so the map gives the agent
+	// 3. Fetch a README excerpt so the map gives the agent
 	//    immediate context about the repo's purpose.
-	const readmeExcerpt = await fetchReadmeExcerpt(owner, repo);
-	if (readmeExcerpt) {
+	const readme = await fetchReadmeExcerpt(owner, repo);
+	if (readme) {
 		sources["github-api:readme"] = [`https://github.com/${owner}/${repo}#readme`];
-		if (repoMeta) repoMeta._readmeExcerpt = readmeExcerpt;
 	}
 
 	const totalUrls = allUrls.length;
@@ -1691,10 +1720,7 @@ async function mapGitHubRepoFull(
 		entriesIncluded: Math.min(paths.length, max),
 		coverage,
 	});
-	summaryParts.push(`${counts.discovered} via ${Object.keys(sources).length} sources:`);
-	for (const [src, urls] of Object.entries(sources)) {
-		summaryParts.push(`  • ${src}: ${urls.length} URLs`);
-	}
+	summaryParts.push(`${counts.discovered} via ${Object.keys(sources).length} sources`);
 	if (walk) {
 		summaryParts.push(walkSummaryLine(walk, counts.entries));
 	} else if (counts.entries) {
@@ -1713,8 +1739,8 @@ async function mapGitHubRepoFull(
 		);
 		summaryParts.push(`\n${metaBits.join("\n")}`);
 	}
-	if (readmeExcerpt) {
-		summaryParts.push(`\n## README excerpt\n\n${readmeExcerpt}\n`);
+	if (readme) {
+		summaryParts.push(`\n## README excerpt\n\n${readme}\n`);
 	}
 
 	return {

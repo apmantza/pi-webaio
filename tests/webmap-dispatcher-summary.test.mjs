@@ -22,6 +22,7 @@ const api = async (path) => {
 			language: "TypeScript",
 		};
 	}
+	if (path === "/repos/o/r/readme") return { encoding: "base64", content: btoa(`![logo](a.svg)\n# Tool\n${"line\n".repeat(2_000)}`) };
 	return null;
 };
 
@@ -64,4 +65,11 @@ test("#191 verify: the real dispatcher reports an exact pre-cap census as exact"
 	assert.equal(r.repo.totalDirs, N_DIRS);
 });
 
-
+// Recurrence prevented: 8 KB of README, badges first, in every repo map.
+test("a repo map carries the short README excerpt", async () => {
+	const r = await mod.mapGitHubRepo("https://github.com/o/r", { kind: "repo", owner: "o", repo: "r", ref: "main" }, { max: 5 });
+	const readme = r.summary.slice(r.summary.indexOf("## README excerpt"));
+	assert.match(readme, /^## README excerpt\n\n# Tool\nline/);
+	assert.match(readme, /README continues; aio-webfetch https:\/\/github\.com\/o\/r /);
+	assert.ok(readme.length < 2_800, String(readme.length));
+});

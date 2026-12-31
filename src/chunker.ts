@@ -8,6 +8,7 @@
 //   - LangChain's RecursiveCharacterTextSplitter (oversized-paragraph split)
 
 import { estimateTokens } from "./token-count.ts";
+import { extractTerms } from "./bm25.ts";
 import { stripWrapper } from "./markdown-frontmatter.ts";
 // Reused rather than re-implemented: this is the third place in the chunker that needs fence
 // state, and a fourth inline copy of the same machine is exactly the drift #212 was about.
@@ -320,6 +321,13 @@ function splitOversized(paragraph: string, maxTokens: number): string[] {
 	const maxChars = maxTokens * 4;
 	if (paragraph.length <= maxChars) return [paragraph];
 
+	// Whole lines first: joining sentences or words with a space would glue a heading, list or
+	// table row to the text around it.
+	const lines = paragraph.split("\n");
+	if (lines.length > 1) {
+		return accumulateChunks(lines, maxTokens, "\n", splitOversized);
+	}
+
 	const sentences = paragraph.split(/(?<=[.!?])\s+/).filter(Boolean);
 	if (sentences.length > 1) {
 		return packUnits(sentences, maxTokens, " ");
@@ -409,6 +417,74 @@ function takeTailForTokens(
 			tail = next === -1 ? "" : tail.slice(next + 1);
 		}
 		return tail;
+}
+
+const ATX_HEADING = /^ {0,3}#{1,6}[ \t]+(\S.*)$/;
+
+/** Every line outside its overlap, with the heading it opens (if any) and where its code block starts (if in one). */
+function* readLines(text: string): Generator<{ line: string; at: number; heading?: string; fencedFrom?: number }> {
+	let fence: { close: RegExp; at: number } | undefined;
+	let at = 0;
+	for (const line of text.split("\n")) {
+		const opener = fence ? undefined : line.match(FENCE_OPEN)?.[1];
+		if (opener) fence = { close: fenceClosePattern(opener), at };
+		if (fence) {
+			yield { line, at, fencedFrom: fence.at };
+			if (!opener && fence.close.test(line)) fence = undefined;
+		} else {
+			yield { line, at, heading: line.match(ATX_HEADING)?.[1]?.trim() || undefined };
+		}
+		at += line.length + 1;
+	}
+}
+
+/**
+ * Where a passage says the most about a query: the first sentence that has the most
+ * of its words (those of its heading count too), and the heading it stands under.
+ * `heading` is undefined when the passage starts no section before that sentence.
+ */
+export function bestSentence(text: string, query: string): { at: number; heading?: string } {
+	const wanted = extractTerms(query);
+	const count = (words: string) => {
+		const terms = new Set(extractTerms(words));
+		return new Set(wanted.filter((term) => terms.has(term))).size;
+	};
+	let heading: string | undefined;
+	let best: { at: number; heading?: string } | undefined;
+	let most = -1;
+	for (const { line, at, heading: opened, fencedFrom } of readLines(text)) {
+		if (opened) heading = opened;
+		if (opened || !line.trim()) continue;
+		let start = 0;
+		for (const sentence of line.split(/(?<=[.!?。]\s)/)) {
+			// Its own words decide between sentences that say as much with their heading.
+			const score = count(`${heading ?? ""} ${sentence}`) * 1000 + count(sentence);
+			if (score > most) [best, most] = [{ at: fencedFrom ?? at + start, heading }, score];
+			start += sentence.length;
+		}
+	}
+	return best ?? { at: 0 };
+}
+
+/**
+ * The heading each chunk of one document falls under: the one in force where the chunk's own text
+ * starts, or none before the first.
+ */
+export function chunkHeadings(chunks: Chunk[]): string[] {
+	let current = "";
+	return chunks.map((chunk) => {
+		const own = chunk.text.slice(chunk.overlapPrefix?.length ?? 0).trim();
+		const headings: string[] = [];
+		let startsWithHeading = false;
+		for (const { at, heading } of readLines(own)) {
+			if (!heading) continue;
+			if (at === 0) startsWithHeading = true;
+			headings.push(heading);
+		}
+		const label = startsWithHeading ? headings[0] : current;
+		current = headings.at(-1) ?? current;
+		return label ?? "";
+	});
 }
 
 /** Max token count across chunks. Loop-based to avoid spread RangeError on huge arrays. */

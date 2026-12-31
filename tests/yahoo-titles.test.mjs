@@ -219,3 +219,20 @@ test("F1: a genuinely different site is never dropped by the www fold", () => {
 	};
 	assert.equal(dropGoogleRedirectDuplicates([goto, direct]).length, 2);
 });
+
+// Recurrence prevented: Yahoo moved its results from <li> to <div> and to another redirect host,
+// and every search said "Yahoo: returned 0 results". Shape captured live on 2026-12-31.
+test("Yahoo results in plain divs are read, each once", () => {
+	const item = (path, title) => `<div class="dd algo algo-sr relsrch Sr"><div class="compTitle">
+		<a href="https://rd.search.yahoo.com/_ylt=A2/RV=2/RO=10/RU=https%3a%2f%2fwww.example.org%2f${path}/RK=0/RS=x-">
+		<span>https://www.example.org</span><h3 class="title"><span>${title}</span></h3></a></div>
+		<div class="compText aAbs"><p>About ${title}.</p></div><ul><li class="yprops-item"><a href="https://noise.example/">x</a></li></ul></div>`;
+	const page = `<div id="web"><ol><li>${item("a", "First")}</li><li>${item("b", "Second")}</li></ol></div>`;
+	assert.deepEqual(
+		parseYahooResults(page).map(({ title, url, snippet }) => [title, url, snippet]),
+		[
+			["First", "https://www.example.org/a", "About First."],
+			["Second", "https://www.example.org/b", "About Second."],
+		],
+	);
+});

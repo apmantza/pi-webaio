@@ -18,7 +18,7 @@
 
 import { createBM25Scorer } from "./bm25.ts";
 import { estimateTokens } from "./token-count.ts";
-import { chunkMarkdown, type Chunk, type ChunkOptions } from "./chunker.ts";
+import { chunkHeadings, chunkMarkdown, type Chunk, type ChunkOptions } from "./chunker.ts";
 import { stripWrapper } from "./markdown-frontmatter.ts";
 
 /** One fetched page fed into the multi-source pool. */
@@ -219,15 +219,10 @@ export function rankChunksAcrossSources(
 		}
 		if (chunks.length === 0) continue;
 
-		// Walk this source's chunks in document order, tracking the last
-		// heading seen so each chunk carries its heading breadcrumb (handles
-		// the chunker splitting a heading into its own chunk).
-		let currentHeading = "";
-		for (const chunk of chunks) {
-			const hm = chunk.text.match(HEADING_INLINE_RE);
-			if (hm) currentHeading = hm[1]!.trim();
-			pool.push({ source, chunk, heading: currentHeading });
-		}
+		const headings = chunkHeadings(chunks);
+		chunks.forEach((chunk, i) => {
+			pool.push({ source, chunk, heading: headings[i] ?? "" });
+		});
 	}
 
 	if (pool.length === 0) return [];

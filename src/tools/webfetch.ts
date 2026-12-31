@@ -13,6 +13,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { MAX_PREVIEW_CHARS, pullPageEnhanced } from "../content.ts";
 import { compileContextPackage } from "../context-package.ts";
 import {
+	chunkHeadings,
 	chunkMarkdown,
 	DEFAULT_OVERLAP_TOKENS,
 	formatChunksText,
@@ -640,21 +641,8 @@ export function applyQueryAnswerMode(
 
 	const omitted = chunks.length - selected.length;
 
-	// Build a heading-breadcrumb for each chunk by scanning ALL chunks in
-	// document order (not just the selected ones) to track heading context.
-	// This correctly handles the case where the chunker splits a heading
-	// into a separate chunk from its body text, and also handles overlap
-	// prepending (which means chunk.text may not be verbatim in `body`).
-	const HEADING_INLINE_RE = /^#{1,6}\s+(.+)/m;
-
-	// Walk all chunks in order, tracking the last heading seen.
-	const headingByIndex = new Map<number, string>();
-	let currentHeadingCtx = "";
-	for (const c of chunks) {
-		const hm = c.text.match(HEADING_INLINE_RE);
-		if (hm) currentHeadingCtx = hm[1]!.trim();
-		headingByIndex.set(c.index, currentHeadingCtx);
-	}
+	// Over ALL chunks, not just the selected ones: a heading can sit in an earlier chunk.
+	const headings = chunkHeadings(chunks);
 
 	// Issue #131: overlap is a SCORING aid. When two adjacent chunks are both
 	// selected, the span the chunker prepended to the later one is the earlier
@@ -671,6 +659,7 @@ export function applyQueryAnswerMode(
 	const parts: string[] = [];
 	let lastDisplayedBody = "";
 	for (const { chunk } of selected) {
+		const heading = headings[chunks.indexOf(chunk)];
 		let text = chunk.text;
 		const prefix = chunk.overlapPrefix;
 		if (prefix && lastDisplayedBody.endsWith(prefix)) {
@@ -678,8 +667,9 @@ export function applyQueryAnswerMode(
 			// line, so the display copy drops the span plus that separator.
 			text = text.slice(prefix.length).replace(/^\s+/, "");
 		}
-		const heading = headingByIndex.get(chunk.index) ?? "";
-		const breadcrumb = heading ? `> **${heading}**\n\n` : "";
+		// Not above a chunk that opens with that heading itself.
+		const breadcrumb =
+			heading && !/^#{1,6}\s/.test(text) ? `> **${heading}**\n\n` : "";
 		parts.push(`${breadcrumb}${text}`);
 		lastDisplayedBody = text;
 	}
@@ -2232,7 +2222,7 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 						);
 						if (answerBody !== undefined) {
 							summaryNotice = r.outPath
-								? `\n[Answer mode: top ${topK} chunks for "${answerModeQuery}". Full content (${preview.length} chars) saved to ${r.outPath}.]`
+								? `\n[Answer mode: top ${topK} chunks for "${answerModeQuery}". Full content: ${preview.length} chars.]`
 								: `\n[Answer mode: top ${topK} chunks for "${answerModeQuery}". Full content cached (result ID ${responseId ?? "unavailable"}).]`;
 							// Apply hard token budget after answer mode, through the SAME
 							// seam as the default path: budgeting the raw body here and then

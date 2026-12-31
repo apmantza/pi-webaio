@@ -4,7 +4,7 @@
 
 import { readFile, writeFile, readdir, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { chunkMarkdown } from "./chunker.ts";
+import { chunkHeadings, chunkMarkdown } from "./chunker.ts";
 import { extractFrontmatterUrl } from "./markdown-frontmatter.ts";
 import { createBM25Scorer, extractTerms } from "./bm25.ts";
 
@@ -20,7 +20,7 @@ export interface IndexedChunk {
 	file: string;
 	/** Original URL from YAML frontmatter. */
 	url: string;
-	/** Heading breadcrumb derived from the chunk (first # heading found). */
+	/** Heading breadcrumb derived from the chunk (see `chunkHeadings`). */
 	heading: string;
 	/** The chunk text itself. */
 	text: string;
@@ -37,14 +37,6 @@ interface WebpullIndex {
 }
 
 // ─── Index building ────────────────────────────────────────────────────
-
-/**
- * Extract the first H1/H2 heading from a chunk of text as a breadcrumb.
- */
-function extractHeading(text: string): string {
-	const match = text.match(/^#{1,6}\s+(.+)$/m);
-	return match ? match[1].trim() : "";
-}
 
 /**
  * Walk `outDir` recursively and collect all `.md` files.
@@ -104,11 +96,12 @@ export async function buildIndex(outDir: string): Promise<void> {
 			overlapTokens: 50,
 		});
 
-		for (const chunk of fileChunks) {
+		const headings = chunkHeadings(fileChunks);
+		for (const [i, chunk] of fileChunks.entries()) {
 			chunks.push({
 				file: rel,
 				url,
-				heading: extractHeading(chunk.text),
+				heading: headings[i] ?? "",
 				text: chunk.text,
 			});
 		}

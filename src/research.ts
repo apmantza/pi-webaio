@@ -9,7 +9,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { SearchResult } from "./types.ts";
-import { chunkMarkdown } from "./chunker.ts";
+import { bestSentence, chunkHeadings, chunkMarkdown } from "./chunker.ts";
 import { createBM25Scorer } from "./bm25.ts";
 import { trustTierBoost, trustTierForSourceType } from "./source-trust.ts";
 import { canonicalizeUrl, stripWww } from "./search.ts";
@@ -274,6 +274,7 @@ const EVIDENCE_QUOTE_MAX_CHARS = 700;
 
 /**
  * Pick the single best-matching chunk of `markdown` for `query` via BM25,
+ * from its best-matching sentence on,
  * for use as a deterministic "evidence quote" in EVIDENCE.md / evidence.json.
  * Returns undefined when the body is empty or chunking yields nothing.
  */
@@ -300,14 +301,14 @@ export function extractEvidence(
 		if ((scores[i] ?? 0) > (scores[bestIdx] ?? 0)) bestIdx = i;
 	}
 	const best = chunks[bestIdx]!;
-	const headingMatch = best.text.match(/^#{1,6}\s+(.+)$/m);
-	const quote = best.text.slice(0, EVIDENCE_QUOTE_MAX_CHARS).trim();
+	const { at, heading } = bestSentence(best.text, query);
+	const quote = best.text.slice(at, at + EVIDENCE_QUOTE_MAX_CHARS).trim();
 
 	return {
 		sourceId,
 		url,
 		title,
-		heading: headingMatch?.[1]?.trim(),
+		heading: heading ?? (chunkHeadings(chunks)[bestIdx] || undefined),
 		quote,
 		score: Math.round((scores[bestIdx] ?? 0) * 1000) / 1000,
 	};

@@ -208,7 +208,7 @@ export async function searchGitHub(
 
 		if (type === "issues") {
 			const res = await ghFetch<GitHubSearchResponse<GitHubIssue>>(
-				`/search/issues?q=${encoded}&per_page=${max}&sort=relevance&order=desc`,
+				`/search/issues?q=${encoded}&per_page=${max}`,
 			);
 			const items = (res.items ?? []).slice(0, max).map((item) => {
 				const repo = item.repository_url.split("/repos/")[1] ?? "";
@@ -236,7 +236,7 @@ export async function searchGitHub(
 		}
 
 		const res = await ghFetch<GitHubSearchResponse<GitHubRepo>>(
-			`/search/repositories?q=${encoded}&per_page=${max}&sort=stars&order=desc`,
+			`/search/repositories?q=${encoded}&per_page=${max}`,
 		);
 		const items = (res.items ?? []).slice(0, max).map((item) => ({
 			title: item.full_name,
@@ -694,6 +694,34 @@ export function parseGrepAppQuery(query: string): {
 	};
 }
 
+const GREPAPP_LANGUAGES: Record<string, string> = Object.fromEntries([
+	...[
+		"JavaScript", "TypeScript", "TSX", "PHP", "HTML", "CSS", "SCSS", "SQL", "JSON", "YAML",
+		"TOML", "XML", "C++", "C#", "F#", "OCaml", "MATLAB", "GraphQL", "CMake", "PowerShell",
+		"Objective-C", "Objective-C++", "CoffeeScript", "HCL", "INI", "GLSL", "HLSL", "reStructuredText",
+		"jq", "sed",
+	].map((name) => [name.toLowerCase(), name]),
+	["js", "JavaScript"],
+	["ts", "TypeScript"],
+	["py", "Python"],
+	["rb", "Ruby"],
+	["rs", "Rust"],
+	["golang", "Go"],
+	["cpp", "C++"],
+	["csharp", "C#"],
+	["bash", "Shell"],
+	["sh", "Shell"],
+	["yml", "YAML"],
+]);
+
+/** grep.app matches the language's exact name: `rust` finds nothing, `Rust` does. */
+export function grepAppLanguage(name: string): string {
+	return (
+		GREPAPP_LANGUAGES[name.toLowerCase()] ??
+		name.replace(/(^|\s)[a-z]/g, (first) => first.toUpperCase())
+	);
+}
+
 function decodeSnippetEntities(text: string): string {
 	const named: Record<string, string> = {
 		amp: "&",
@@ -813,7 +841,7 @@ export async function searchGrepApp(
 			if (repo.includes("/")) params.set("f.repo", repo);
 			else params.set("f.repo.pattern", repo);
 		}
-		if (language) params.set("f.lang", language);
+		if (language) params.set("f.lang", grepAppLanguage(language));
 		if (page > 1) params.set("page", String(page));
 		const url = `${GREPAPP_SEARCH_URL}?${params.toString()}`;
 

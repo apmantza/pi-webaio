@@ -262,6 +262,27 @@ test("extractEvidence: picks the best-matching chunk for the query", () => {
 	assert.equal(entry.heading, "API Rate Limits");
 });
 
+// Recurrence prevented: the start of a long passage was shown, under its first heading, and the answer was not.
+test("extractEvidence: starts at the sentence that answers, under that sentence's heading", () => {
+	const of = (markdown, query) => {
+		const { heading, quote } = extractEvidence("S1", "https://example.com", "T", markdown, query);
+		return [heading, quote];
+	};
+	const filler = "Lorem ipsum dolor sit amet. ".repeat(30);
+	assert.deepEqual(
+		of(`## Install\n\n${filler}\n\n## Removal\n\nTo begin with. The purge command is wipe.`, "purge command"),
+		["Removal", "The purge command is wipe."],
+	);
+	assert.deepEqual(of("## Install\n\nRun it.\n\n## Removal\n\nWipe it.", "removal"), ["Removal", "Wipe it."]);
+	assert.deepEqual(of("## Purge\n\nRead this first. To purge, run wipe.", "purge"), ["Purge", "To purge, run wipe."]);
+	// The heading can lie in an earlier passage.
+	assert.equal(of(`## Early\n\n${filler.repeat(4)}\n\n${filler.repeat(4)}\n\nThen purge it.`, "purge")[0], "Early");
+	assert.deepEqual(
+		of("## Use\n\n```sh\n# setup\npurge now\n```", "purge"),
+		["Use", "```sh\n# setup\npurge now\n```"],
+	);
+});
+
 test("extractEvidence: returns undefined for empty content", () => {
 	assert.equal(
 		extractEvidence("S1", "https://example.com", "T", "", "query"),
