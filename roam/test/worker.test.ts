@@ -1,7 +1,9 @@
 // The web tools in a real session: a scripted model calls them from code mode, over a network of the test's own.
 
 import assert from "node:assert/strict";
+import dns from "node:dns/promises";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, before, beforeEach, describe, it, mock } from "node:test";
@@ -79,6 +81,15 @@ mock.module("wreq-js", {
 mock.method(globalThis, "fetch", (input: string | URL | Request, init?: RequestInit) =>
 	network(input instanceof Request ? input.url : String(input), init),
 );
+
+// The test's sites are in no DNS: without this, each test would need a resolver that makes an address up.
+const lookup = dns.lookup;
+mock.method(dns, "lookup", async (host: string, options: object) =>
+	host.endsWith(".example.com") ? [{ address: "93.184.215.14", family: 4 }] : lookup(host, options),
+);
+syncBuiltinESMExports();
+// Nor may a 404 of the test's site be tried again in a real browser, which would ask the live address.
+process.env.PI_WEBAIO_404_BROWSER_ESCALATION = "0";
 
 let t: TestServer;
 let h: TestHarness;

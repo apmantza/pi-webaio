@@ -15,8 +15,8 @@ const TESTING_DOM = "10.4.2";
 const TYPESCRIPT = "7.0.2";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const [major, minor] = process.versions.node.split(".").map(Number);
-if (major < 26 || (major === 26 && minor < 15)) {
+const [major, minor, patch] = process.versions.node.split(".").map(Number);
+if (major < 26 || (major === 26 && (minor < 15 || (minor === 15 && patch < 1)))) {
 	console.error(`Pi Roam needs Node 26.15.1 or newer; this is ${process.versions.node}.`);
 	process.exit(1);
 }
@@ -40,7 +40,7 @@ const env = {
 /** Runs a step to its end and prints its output in one piece, so that steps run side by side stay readable. */
 function step(name, command, args, cwd) {
 	return new Promise((done) => {
-		const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], timeout: 240_000 });
+		const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
 		let output = "";
 		for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => (output += chunk));
 		child.on("error", (error) => done({ name, ok: false, output: `${output}\n${error}` }));
