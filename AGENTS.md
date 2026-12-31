@@ -73,7 +73,7 @@ pi-webaio/
 │   ├── webfetch-api.ts       ← Browser-free static fetch + local extraction engine behind the `pi-webaio/webfetch` entrypoint (DNS-pinned redirects, byte budget, cancellation, shared error taxonomy)
 │   ├── webfetch.ts           ← Public `pi-webaio/webfetch` surface: re-exports fetch/fetchPage + the shared FetchError types
 │   ├── debug.ts              ← Central PI_WEBAIO_DEBUG-gated debug() helper (stderr, MCP-safe) + strategy/cache/search tracing (post-0.7.3)
-│   ├── crash-guard.ts        ← Last-resort process guard (unhandledRejection/uncaughtException): bounded records, never exits (#125)
+│   ├── crash-guard.ts        ← Keeps our own unhandled rejections (and, outside interactive pi, exceptions) from ending the host: bounded records (#125); foreign errors end it as usual, except in the MCP server
 │   ├── chrome-profile.ts     ← CDP Chrome profile dir resolver — opt-in PI_WEBAIO_CHROME_PROFILE_DIR override, fail-closed validation (#127)
 │   ├── webquery-index.ts     ← BM25 index builder/loader for the aio-webpull corpus (v0.7.0)
 │   ├── mcp-server.ts         ← MCP stdio server adapter exposing all 8 tools to non-pi clients (v0.7.0)

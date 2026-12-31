@@ -9,6 +9,7 @@
  * truth for runtime behavior.
  */
 
+import { AsyncResource } from "node:async_hooks";
 import { runInCallContext } from "../call-context.ts";
 import type {
 	AgentToolResult,
@@ -665,9 +666,12 @@ function registerLazyTool(
 		...metadata,
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			const tool = await getRuntime();
+			// Work pi starts on an update is pi's, not this call's: its errors must
+			// not be taken for ours (crash-guard.ts).
+			const report = onUpdate && AsyncResource.bind(onUpdate);
 			// pi can run a session in another directory than its own process.
 			return runInCallContext({ cwd: ctx?.cwd }, () =>
-				tool.execute(toolCallId, params, signal, onUpdate),
+				tool.execute(toolCallId, params, signal, report),
 			);
 		},
 		renderCall(args, theme, context) {

@@ -73,6 +73,11 @@ export function currentContext(): CallContext {
 	return storage.getStore() ?? EMPTY;
 }
 
+/** Whether this runs in a tool call, or in work that one started. */
+export function insideCall(): boolean {
+	return storage.getStore() !== undefined;
+}
+
 /** Run `fn` with `context` laid over the surrounding one. */
 export function runInCallContext<T>(context: CallContext, fn: () => T): T {
 	const merged: CallContext = { ...currentContext() };
