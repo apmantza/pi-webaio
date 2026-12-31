@@ -12,6 +12,7 @@
  */
 
 import { stripWrapper } from "./markdown-frontmatter.ts";
+import { linesWithFenceState } from "./prune-markdown.ts";
 
 /** One heading in the document-ordered outline. */
 export interface OutlineHeading {
@@ -45,37 +46,6 @@ export interface Section extends OutlineHeading {
 // whitespace, then the text. `#heading` (no space) is intentionally NOT a
 // heading; 4+ leading spaces are indented code, also not a heading.
 const HEADING_RE = /^[ \t]{0,3}(#{1,6})[ \t]+(.*?)[ \t]*$/;
-
-// A fenced-code delimiter (``` or ~~~), up to 3 leading spaces.
-const FENCE_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
-
-/**
- * Iterate lines while tracking fenced-code-block state. Yields
- * [line, inFence, index] for every line; code-fence open/close lines are
- * included (callers decide whether to keep them). Shared by
- * splitSectionsClean and detectFallbackHeadings (dedup, jscpd).
- */
-function* linesWithFenceState(
-	lines: string[],
-): Generator<[string, boolean, number], void, void> {
-	let inFence = false;
-	let fenceChar = "";
-	for (let i = 0; i < lines.length; i++) {
-		const line = lines[i]!;
-		const fence = line.match(FENCE_RE);
-		if (fence) {
-			const ch = fence[1]![0];
-			if (!inFence) {
-				inFence = true;
-				fenceChar = ch;
-			} else if (ch === fenceChar) {
-				inFence = false;
-				fenceChar = "";
-			}
-		}
-		yield [line, inFence, i];
-	}
-}
 
 /** Count whitespace-separated tokens. Empty/blank → 0. */
 export function countWords(text: string): number {

@@ -84,8 +84,24 @@ All notable changes to pi-webaio will be documented in this file.
   retries, browser pages and GitHub commands below it. A cancelled `aio-webpull` keeps the pages it saved and
   does not count the interrupted ones as failures, so the next pull fetches them.
 
+### Removed
+
+- **Lifecycle hooks (`afterFetch`/`afterExtract`, `PI_WEBAIO_USER_HOOKS_DIR`).** Announced in 0.7.2, but the code that
+  loads them was never called, so no hook ever ran.
+- **`aio-webpull` `adaptive`.** The option was accepted and did nothing. Calls that still pass it work as before.
+- **Pi Roam `fetch` option `fresh`.** It changed nothing: every fetch already asks the site first.
+
 ### Fixed
 
+- **A comment in a code block is no longer taken for a heading.** `prune`, `budgetTokens` and `diff` split pages at
+  `# comment` lines inside code blocks, so they listed comments as omitted sections, reported them as changed ones and
+  could return half a code block. They now share one code-block rule with the outline, and so does the
+  removal of leaked CSS, which deleted CSS from code blocks that show a code block. Inline code in three backticks
+  opens no block.
+- **Documentation says what the tools do.** The search deadline is 3.5 seconds, not 7, and `cacheTtlSeconds` sets how
+  long a result can be recalled by ID, not whether a page is fetched again.
+- **Pi Roam research takes five sub-questions, not eight.** The tool runs six searches at most, the question included,
+  and dropped the rest without saying so.
 - **A resumed `aio-webpull` counts to its own total.** Progress included pages from the earlier run in the total but
   not in the count, and said nothing about a page it gave up on. A page that could not be saved to disk is now
   reported as failed; the result left it out.
@@ -114,7 +130,7 @@ All notable changes to pi-webaio will be documented in this file.
 - **Runtime diagnostics no longer leak to the terminal by default.** Unconditional
   `console.error`/`console.warn` writes in `fetch.ts` (`[FETCH] All N attempts failed …`,
   secret/SSRF blocks, oversize responses), `content.ts`/`paywall.ts` bypass traces,
-  `hooks.ts`, `verticals/registry.ts`, `verticals/user-loader.ts`, and the startup
+  `verticals/registry.ts`, `verticals/user-loader.ts`, and the startup
   `index.ts` catch now route through `debug()` and print only when
   `PI_WEBAIO_DEBUG=1` (namespaced `[pi-webaio:<scope>]` on stderr, never stdout).
   `PI_WEBAIO_DEBUG` now follows the single literal-`1` rule everywhere, and the
@@ -124,8 +140,7 @@ All notable changes to pi-webaio will be documented in this file.
   tool/MCP output in transcripts (2026-12-14).
 
 - **Glob pattern matching no longer constructs a `RegExp` from the pattern.**
-  Lifecycle hook globs (`src/hooks.ts`) and session-router globs
-  (`src/session-router.ts`) share a pure token-level DP matcher (`src/glob.ts`),
+  Session-router globs (`src/session-router.ts`) are matched piece by piece,
   removing dynamic `new RegExp(pattern)` construction flagged by opengrep's
   `detect-non-literal-regexp` (ReDoS/backtracking risk) while preserving legacy
   semantics for `*`/`**` (and `?` now matches a literal `?` instead of emitting

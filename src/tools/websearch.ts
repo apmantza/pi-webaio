@@ -106,7 +106,7 @@ type WebsearchDependencies = {
 	 * `source` would issue real GitHub/X requests.
 	 */
 	runVerticalSearch?: typeof runVerticalSearch;
-	/** Test/benchmark seam for the hard safety ceiling. Defaults to 7s. */
+	/** Test/benchmark seam for the hard safety ceiling. Defaults to 3.5 s. */
 	searchDeadlineMs?: number;
 	/** Test/benchmark seam for the public response target. Defaults to 3s. */
 	responseTargetMs?: number;
@@ -807,7 +807,7 @@ export function registerWebsearchTool(
 						// Let the broker-owned Google target finish before Reddit
 						// creates/navigates its own target; concurrent browser-level
 						// CDP traffic can otherwise stall Google's 3s lane. Bound this
-						// wait by the public response target, not the 7s safety ceiling,
+						// wait by the public response target, not the 3.5 s safety ceiling,
 						// so Reddit never starts fresh CDP work after the response cut.
 						if (googleEnabled) {
 							await waitForPromiseOrDeadline(googlePromise, responseDeadlineAt);
@@ -1260,7 +1260,7 @@ export function registerWebsearchTool(
 				const count = httpCounts[id];
 				if (!count) continue;
 				// Append the measured latency for ok engines so a slow engine that
-				// dominated the 7s cap is visible (P5).
+				// dominated the deadline is visible (P5).
 				const latencyMs = engineStatus?.[id]?.latencyMs ?? 0;
 				const latency = latencyMs > 0 ? ` (${formatEngineLatency(latencyMs)})` : "";
 				engineLabel.push(`${httpEngineNames[id]}:${count}${latency}`);

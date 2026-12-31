@@ -198,7 +198,6 @@ export function registerWebpullTool(pi: ExtensionAPI): void {
 				browser?: string;
 				os?: string;
 			}[];
-			const adaptive = params.adaptive === true || params.adaptive === "true";
 			let wreqSession: any = null;
 			try {
 				const { createSession } = await import("wreq-js");
@@ -216,7 +215,6 @@ export function registerWebpullTool(pi: ExtensionAPI): void {
 				os,
 				proxy,
 				mode,
-				adaptive,
 				wreqSession,
 				bypass: params.bypass === true,
 			};
@@ -555,7 +553,6 @@ export function registerWebpullTool(pi: ExtensionAPI): void {
 					os,
 					proxy,
 					packagePath,
-					adaptive,
 					indexBuilt,
 					queueStats: queue?.stats(),
 					browserPoolStats: browserPool?.stats(),

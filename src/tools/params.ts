@@ -91,7 +91,6 @@ export interface WebpullParams {
 	compile?: boolean;
 	resume?: boolean;
 	routes?: WebpullRoute[];
-	adaptive?: boolean;
 	bypass?: boolean;
 }
 
@@ -188,7 +187,6 @@ export const PARAM_KEYS: { [N in ToolName]: KeyMap<ToolParams[N]> } = {
 		compile: false,
 		resume: false,
 		routes: false,
-		adaptive: false,
 		bypass: false,
 	},
 	"aio-webquery": { query: true, dir: false, topK: false },

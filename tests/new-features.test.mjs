@@ -1,9 +1,8 @@
 /**
- * Unit tests for the 4 new features:
+ * Unit tests for:
  *   1. Request Queue
  *   2. Browser Pool  (light — skips Playwright-dependent tests)
  *   3. Session Router
- *   4. Adaptive Selector
  */
 
 import assert from "node:assert";
@@ -16,8 +15,6 @@ import { tmpdir } from "node:os";
 
 import { RequestQueue, hasQueueFile } from "../src/request-queue.ts";
 import { SessionRouter, parseRoutes } from "../src/session-router.ts";
-import { captureFingerprint, locateByFingerprint } from "../src/adaptive-selector.ts";
-import { parseHTML } from "linkedom";
 
 // ═════════════════════════════════════════════════════════════════════
 // 1. REQUEST QUEUE
@@ -317,6 +314,15 @@ test("SessionRouter glob wildcards cross slashes and regex chars are literal", (
 		null,
 		". in a route glob must match a literal dot only",
 	);
+	const matches = (pattern, path) =>
+		new SessionRouter([{ pattern, mode: "fast" }]).match(`https://example.com${path}`) !== null;
+	assert.ok(matches("/docs/**", "/docs/a/b"), "** is the same as *");
+	assert.ok(matches("/a*b*c", "/a-b-c-b-c"), "the last piece is matched at the end");
+	assert.ok(!matches("/a*b", "/a-b-c"), "a glob covers the whole path");
+	assert.ok(!matches("/a*b*b", "/ab"), "one letter stands for one piece only");
+	assert.ok(!matches("/docs*", "/x/docs"), "from its start");
+	assert.ok(!matches("/ab*ba", "/aba"), "the first and last piece may not overlap");
+	assert.ok(!matches("/a?*", "/ab"), "? is literal");
 });
 
 test("SessionRouter regex matching", () => {
@@ -412,137 +418,7 @@ test("parseRoutes handles empty/null/undefined", () => {
 });
 
 // ═════════════════════════════════════════════════════════════════════
-// 3. ADAPTIVE SELECTOR
-// ═════════════════════════════════════════════════════════════════════
-
-/**
- * Create a simple DOM from HTML using linkedom.
- */
-function makeDoc(html) {
-	const { document } = parseHTML(`<!DOCTYPE html><html><body>${html}</body></html>`);
-	return document;
-}
-
-/**
- * Find an element by CSS selector in a linkedom document.
- */
-function $(doc, sel) {
-	return doc.querySelector(sel);
-}
-
-test("captureFingerprint captures tag path", () => {
-	const doc = makeDoc(`<main><article class="content"><p>Hello</p></article></main>`);
-	const el = $(doc, "article");
-	assert.ok(el);
-
-	const fp = captureFingerprint(el);
-	assert.ok(fp.tagPath.length >= 2);
-	assert.ok(fp.tagPath.includes("article"));
-	assert.strictEqual(fp.depth, fp.tagPath.length);
-	assert.ok(fp.textDensity > 0);
-});
-
-test("captureFingerprint captures text density", () => {
-	const doc = makeDoc(`<div class="content"><p>Hello world</p><p>More text</p></div>`);
-	const el = $(doc, "div");
-	const fp = captureFingerprint(el);
-	// innerHTML is longer than textContent, so density < 1
-	assert.ok(fp.textDensity > 0);
-	assert.ok(fp.textDensity < 1);
-});
-
-test("captureFingerprint captures child tag signature", () => {
-	const doc = makeDoc(`<div><p>A</p><p>B</p><a href="#">Link</a><p>C</p></div>`);
-	const el = $(doc, "div");
-	const fp = captureFingerprint(el);
-	assert.ok(fp.childTagSignature.includes("p:3"));
-	assert.ok(fp.childTagSignature.includes("a:1"));
-});
-
-test("captureFingerprint captures attributes", () => {
-	const doc = makeDoc(`<main id="content" class="post-content" role="main"><p>Text</p></main>`);
-	const el = $(doc, "main");
-	const fp = captureFingerprint(el);
-	assert.strictEqual(fp.attributes.id, "content");
-	assert.strictEqual(fp.attributes.class, "post-content");
-	assert.strictEqual(fp.attributes.role, "main");
-});
-
-test("captureFingerprint captures sibling position", () => {
-	const doc = makeDoc(`<div><p>First</p><p>Second</p><p>Third</p></div>`);
-	const paragraphs = doc.querySelectorAll("p");
-	// linkedom's querySelectorAll returns an array-like
-	const secondP = paragraphs[1];
-	if (secondP) {
-		const fp = captureFingerprint(secondP);
-		assert.strictEqual(fp.siblingIndex, 1);
-		assert.strictEqual(fp.siblingCount, 3);
-	}
-});
-
-test("locateByFingerprint finds exact match by tag path", () => {
-	const doc = makeDoc(`<div><main><article class="post"><p>Content</p></article></main></div>`);
-	const el = $(doc, "article");
-	const fp = captureFingerprint(el);
-
-	// Same structure — should find it
-	const result = locateByFingerprint(doc, fp);
-	assert.ok(result, "Should locate by fingerprint");
-	assert.ok(result.score >= 0.8, `Score should be high, got ${result.score}`);
-});
-
-test("locateByFingerprint survives class name change", () => {
-	const doc = makeDoc(`<div><main><article class="post"><p>Content</p></article></main></div>`);
-	const el = $(doc, "article");
-	const fp = captureFingerprint(el);
-
-	// Change the class name
-	const doc2 = makeDoc(`<div><main><article class="new-class-name"><p>Content</p></article></main></div>`);
-	const result = locateByFingerprint(doc2, fp);
-	assert.ok(result, "Should still find element after class change");
-	assert.ok(result.score >= 0.5, `Score should be reasonable, got ${result.score}`);
-});
-
-test("locateByFingerprint survives tag ID change", () => {
-	const doc = makeDoc(`<div><article id="post-123"><p>Content</p></article></div>`);
-	const el = $(doc, "article");
-	const fp = captureFingerprint(el);
-
-	// Change the id
-	const doc2 = makeDoc(`<div><article id="post-456"><p>Content</p></article></div>`);
-	const result = locateByFingerprint(doc2, fp);
-	assert.ok(result, "Should still find element after id change");
-	assert.ok(result.score >= 0.5);
-});
-
-test("locateByFingerprint prefers structurally similar elements", () => {
-	const doc = makeDoc(`<div><section><p>Section content</p></section><article><p>Article content</p><ul><li>Item</li></ul></article></div>`);
-	const el = $(doc, "article");
-	const fp = captureFingerprint(el);
-
-	// Create a doc with two candidates — article should match better than section
-	const doc2 = makeDoc(`<div><section><p>Different</p></section><article><p>Same structure</p><ul><li>Item</li></ul></article></div>`);
-	const result = locateByFingerprint(doc2, fp);
-	assert.ok(result, "Should find an element");
-	if (result && result.element) {
-		assert.strictEqual(result.element.tagName?.toLowerCase(), "article",
-			"Should prefer article over section due to tag path match");
-	}
-});
-
-test("locateByFingerprint returns null for very different structure", () => {
-	const doc = makeDoc(`<article class="post"><p>Content</p></article>`);
-	const el = $(doc, "article");
-	const fp = captureFingerprint(el);
-
-	// Completely different document
-	const doc2 = makeDoc(`<nav><ul><li><a href="#">Menu</a></li></ul></nav>`);
-	const result = locateByFingerprint(doc2, fp, 0.6); // high threshold
-	assert.strictEqual(result, null, "Should not match completely different structure");
-});
-
-// ═════════════════════════════════════════════════════════════════════
-// 4. BROWSER POOL — light tests only (no Playwright in CI)
+// 3. BROWSER POOL — light tests only (no Playwright in CI)
 // ═════════════════════════════════════════════════════════════════════
 
 test("BrowserPool constructor and stats", async () => {

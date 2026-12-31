@@ -154,18 +154,16 @@ const WEB_TOOLS = [
 			format: opt(oneOf("markdown", "text", "html")),
 			outline: opt(described(bool(), "Only the headings, with the length of each section.")),
 			render: opt(described(bool(), "Runs the page's scripts in a browser first. Slow.")),
-			fresh: opt(described(bool(), "Skips the stored copy.")),
 			bypassPaywall: opt(bool()),
 		}),
 		about: "urls",
-		params: ({ urls, question, passages, format, outline, render, fresh, bypassPaywall }) => ({
+		params: ({ urls, question, passages, format, outline, render, bypassPaywall }) => ({
 			urls,
 			...(question === undefined ? {} : { query: question }),
 			...(passages === undefined ? {} : { topChunks: passages }),
 			...(format === undefined ? {} : { format }),
 			...(outline === undefined ? {} : { outline }),
 			...(render === true ? { mode: "browser" as const } : {}),
-			...(fresh === true ? { cacheTtlSeconds: 0 } : {}),
 			...(bypassPaywall === undefined ? {} : { bypass: bypassPaywall }),
 		}),
 		count: ({ pages }) => lengthOf(pages),
@@ -260,7 +258,8 @@ const WEB_TOOLS = [
 			"Searches a question and optional sub-questions, reads the best sources, and gives the best passage of each in `evidence`. `folder` saves the sources and a report on this session's machine.",
 		parameters: obj({
 			question: Query,
-			subQuestions: opt(arr(Query, { max: 8 })),
+			// The tool runs six searches at most, and the question is one of them.
+			subQuestions: opt(arr(Query, { max: 5 })),
 			maxSources: opt(int({ min: 3, max: 12 })),
 			prefer: opt(oneOf("docs-first", "research", "news-balanced")),
 			folder: Folder,

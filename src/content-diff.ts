@@ -6,6 +6,8 @@
 // Falls back to a compact unified-style line diff when content has no
 // headings (e.g. plain-text or API JSON bodies).
 
+import { linesWithFenceState } from "./prune-markdown.ts";
+
 // ─── Section splitting ─────────────────────────────────────────────
 
 export interface Section {
@@ -19,7 +21,6 @@ export interface Section {
 
 /** Split markdown into sections by H1–H6 headings. */
 export function splitSections(markdown: string): Section[] {
-	const lines = markdown.split("\n");
 	const sections: Section[] = [];
 	let currentHeading = "(preamble)";
 	let currentKey = "__preamble__";
@@ -33,8 +34,8 @@ export function splitSections(markdown: string): Section[] {
 		bodyLines = [];
 	}
 
-	for (const line of lines) {
-		const hm = line.match(/^(#{1,6})\s+(.+)/);
+	for (const [line, inFence] of linesWithFenceState(markdown.split("\n"))) {
+		const hm = inFence ? null : line.match(/^(#{1,6})\s+(.+)/);
 		if (hm) {
 			flush();
 			currentHeading = line.trim();

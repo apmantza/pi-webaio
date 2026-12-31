@@ -28,16 +28,15 @@ function splitSections(markdown: string): Array<{
 	level: number;
 	content: string;
 }> {
-	const lines = markdown.split("\n");
 	const sections: Array<{ heading: string; level: number; content: string }> =
 		[];
 	let currentHeading = "";
 	let currentLevel = 0;
 	let currentLines: string[] = [];
 
-	for (const line of lines) {
-		const headingMatch = line.match(/^(#{1,6})\s+(.+)/);
-		const isHr = /^[-*_]{3,}\s*$/.test(line.trim());
+	for (const [line, inFence] of linesWithFenceState(markdown.split("\n"))) {
+		const headingMatch = inFence ? null : line.match(/^(#{1,6})\s+(.+)/);
+		const isHr = !inFence && /^[-*_]{3,}\s*$/.test(line.trim());
 
 		if (headingMatch) {
 			// Save previous section
@@ -1033,7 +1032,9 @@ export function applyTokenBudget(
 	);
 
 	// Extract heading skeleton — always preserved in the output.
-	const headingLines = body.split("\n").filter((l) => /^#{1,6}\s/.test(l));
+	const headingLines = [...linesWithFenceState(body.split("\n"))]
+		.filter(([l, inFence]) => !inFence && /^#{1,6}\s/.test(l))
+		.map(([l]) => l);
 
 	const pruned = pruneMarkdown(
 		body,
@@ -1553,8 +1554,10 @@ function shrinkNoticeToRoom(footer: string, room: number, displayBudget?: number
  * The opening-fence rule, shared with the chunker. A second spelling of this regex is how
  * #218's indented-fence finding happened: the chunker allowed at most 3 leading spaces while
  * this predicate allows any amount, so the two disagreed about where a block starts.
+ * As in CommonMark, no backtick may follow a backtick marker: "```npm i foo```" is inline
+ * code, and read as an opener it hid the rest of the page.
  */
-export const FENCE_OPEN = /^[ \t]*(`{3,}|~{3,})/;
+export const FENCE_OPEN = /^[ \t]*(`{3,}(?![^`\n]*`)|~{3,})/;
 
 /**
  * Blankness for fence bookkeeping: ASCII space, tab and carriage return only.
@@ -1618,6 +1621,26 @@ export function fenceClosePattern(marker: string): RegExp {
 	return new RegExp(
 		`^[ \\t]*${ch === "`" ? "`" : "~"}{${marker.length},}[ \\t\\r]*$`,
 	);
+}
+
+/**
+ * Each line with whether it is inside a fenced code block (its opening line counts,
+ * its closing line does not) and its index. Everything that looks for headings reads
+ * lines through this: a `# comment` in a code block is not a heading.
+ */
+export function* linesWithFenceState(
+	lines: string[],
+): Generator<[string, boolean, number], void, void> {
+	let close: RegExp | null = null;
+	for (const [i, line] of lines.entries()) {
+		if (close) {
+			if (close.test(line)) close = null;
+		} else {
+			const open = line.match(FENCE_OPEN);
+			if (open) close = fenceClosePattern(open[1]!);
+		}
+		yield [line, close !== null, i];
+	}
 }
 
 /**

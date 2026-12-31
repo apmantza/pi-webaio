@@ -2,6 +2,7 @@
 // Extracted from index.ts. HTML cleaning, Readability, Defuddle, PDF,
 // JSON, RSC extraction, alternate links, and bot protection fallback.
 
+import { FENCE_OPEN, linesWithFenceState } from "./prune-markdown.ts";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseHTML } from "linkedom";
@@ -16,7 +17,6 @@ import {
 	runVerticalExtractor,
 	findVerticalExtractor,
 } from "./verticals/registry.ts";
-import { runAfterFetchHooks, runAfterExtractHooks } from "./hooks.ts";
 import {
 	detectPaywall,
 	bypassUrl,
@@ -378,9 +378,6 @@ function safeHostname(url: string): string {
 // a ```css / ```scss / ```less fence is preserved verbatim. Conservative by
 // design: when a line is not clearly leaked CSS, it is left alone.
 
-/** A fenced-code delimiter (``` or ~~~), up to 3 leading spaces. */
-const CSS_FENCE_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
-
 /**
  * Does this (trimmed, outside-any-fence) line look like a standalone CSS
  * rule that leaked into prose — `selector { declarations }` on one line?
@@ -436,27 +433,12 @@ function cssAtRuleState(trimmed: string): number {
 export function stripCssCruft(markdown: string): string {
 	const lines = markdown.split("\n");
 	const out: string[] = [];
-	let inFence = false;
-	let fenceChar = "";
 	let inStyle = false;
 	let atRuleDepth = 0;
 
-	for (const line of lines) {
-		// Fence tracking takes priority — code blocks are sacred.
-		const fence = line.match(CSS_FENCE_RE);
-		if (fence) {
-			const ch = fence[1]![0];
-			if (!inFence) {
-				inFence = true;
-				fenceChar = ch;
-			} else if (ch === fenceChar) {
-				inFence = false;
-				fenceChar = "";
-			}
-			out.push(line);
-			continue;
-		}
-		if (inFence) {
+	for (const [line, inFence] of linesWithFenceState(lines)) {
+		// Code blocks are sacred, their marker lines too.
+		if (inFence || FENCE_OPEN.test(line)) {
 			out.push(line);
 			continue;
 		}
@@ -1148,24 +1130,19 @@ export async function runHtmlPipeline(
 		return pullPage(redirectTarget, _opts, 1, undefined, deps);
 	}
 
-	const hookedText = await runAfterFetchHooks(url, {
-		status: 200,
-		headers: {},
-		html: text,
-	});
 	// Single-parse optimisation: preClean once and reuse its Document for
 	// Readability, avoiding a second parseHTML. Falls back to string path
 	// if cleaning fails.
-	const preCleaned = preCleanHtmlWithDocument(hookedText);
+	const preCleaned = preCleanHtmlWithDocument(text);
 	let cleaned: string;
 	let preCleanDoc: Document | null = null;
 	if (preCleaned) {
 		cleaned = compressHtml(preCleaned.html);
 		preCleanDoc = preCleaned.document;
 	} else {
-		cleaned = compressHtml(preCleanHtml(hookedText));
+		cleaned = compressHtml(preCleanHtml(text));
 	}
-	const rawHtml = hookedText;
+	const rawHtml = text;
 
 	// Local extraction first (Readability → RSC → Defuddle → fallback) on
 	// the HTML we already downloaded. The Jina proxy reader re-fetches the
@@ -1173,7 +1150,7 @@ export async function runHtmlPipeline(
 	// pages that yield too few words locally — not the first step.
 	const local = await runLocalExtraction(
 		cleaned,
-		hookedText,
+		text,
 		finalUrl,
 		rawHtml,
 		preCleanDoc,
@@ -1199,7 +1176,7 @@ export async function runHtmlPipeline(
 	}
 
 	if (wordCount(chosen.content || "") < MIN_ALTERNATE_FALLBACK_WORDS) {
-		const alt = await tryAlternateLinks(hookedText, finalUrl, _opts, deps);
+		const alt = await tryAlternateLinks(text, finalUrl, _opts, deps);
 		if (alt) return finalizePullResult(alt, redirectNotice);
 	}
 	return finalizePullResult(chosen, redirectNotice);
@@ -1219,7 +1196,7 @@ export async function runHtmlPipeline(
  */
 export async function runLocalExtraction(
 	cleaned: string,
-	hookedText: string,
+	text: string,
 	finalUrl: string,
 	rawHtml: string,
 	preCleanDoc?: Document | null,
@@ -1234,7 +1211,7 @@ export async function runLocalExtraction(
 		// more pages via the cheap Readability path instead of Defuddle.
 		if (
 			wordCount(readability.content) >= MIN_LOCAL_WORDS ||
-			!readabilityRatioFailed(readability.content.length, hookedText.length)
+			!readabilityRatioFailed(readability.content.length, text.length)
 		) {
 			// Prefer the markdown serialization of the selected article; fall back
 			// to the flat textContent only when that pass yields nothing usable
@@ -1250,14 +1227,14 @@ export async function runLocalExtraction(
 		}
 	}
 
-	const rscContent = extractRSC(hookedText);
+	const rscContent = extractRSC(text);
 	if (rscContent) {
 		return {
 			ok: true,
 			url: finalUrl,
 			// Derive a real title from the HTML (og:title → <title> →
 			// <h1>) instead of hardcoding the hostname for Next.js SPAs.
-			title: resolveHtmlTitle(hookedText, finalUrl),
+			title: resolveHtmlTitle(text, finalUrl),
 			content: rscContent,
 			rawHtml,
 		};
@@ -1676,15 +1653,12 @@ async function pullPageEnhancedInner(
 		// the regular HTML pipeline if the vertical failed and there's an
 		// error message to surface.
 		if (vertical.ok) {
-			return runAfterExtractHooks(
+			return finalizePullResult({
+				ok: true,
 				url,
-				finalizePullResult({
-					ok: true,
-					url,
-					title: vertical.title,
-					content: `> via ${findVerticalExtractor(url) ?? "vertical extractor"}\n\n${vertical.content}`,
-				}),
-			);
+				title: vertical.title,
+				content: `> via ${findVerticalExtractor(url) ?? "vertical extractor"}\n\n${vertical.content}`,
+			});
 		}
 		// Vertical reported a structured error. Surface it as a result so the
 		// user gets a clear explanation (e.g. "Reddit blocked our network")
@@ -1849,7 +1823,7 @@ async function pullPageEnhancedInner(
 			}
 		}
 
-		return runAfterExtractHooks(url, result);
+		return result;
 	}
 
 	if (mode === "browser") {
@@ -1862,10 +1836,7 @@ async function pullPageEnhancedInner(
 			opts?.timeoutMs,
 		);
 		if (pwHtml) {
-			return runAfterExtractHooks(
-				url,
-				await pullPage(url, opts, _redirectCount, pwHtml, deps),
-			);
+			return pullPage(url, opts, _redirectCount, pwHtml, deps);
 		}
 		const pwInfo: FetchErrorInfo = {
 			message: "Playwright browser rendering failed",
@@ -1881,10 +1852,7 @@ async function pullPageEnhancedInner(
 		};
 	}
 
-	return runAfterExtractHooks(
-		url,
-		await pullPage(url, opts, _redirectCount, undefined, deps),
-	);
+	return pullPage(url, opts, _redirectCount, undefined, deps);
 }
 
 /**
@@ -1909,7 +1877,7 @@ export async function pullPageEnhanced(
 	throwIfAborted();
 	if (!result.ok && result.fetchError) {
 		const stale = serveStaleIfAvailable(url, result.fetchError);
-		if (stale) return runAfterExtractHooks(url, stale);
+		if (stale) return stale;
 	}
 	return result;
 }

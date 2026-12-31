@@ -15,6 +15,7 @@ import {
 	buildOmittedSectionsToc,
 	applyTokenBudget,
 	trimToTokenBudgetWithClosedFence,
+	findUnclosedFence,
 } from "../src/prune-markdown.ts";
 import { estimateTokens } from "../src/token-count.ts";
 
@@ -1430,8 +1431,12 @@ test("#182: fence-boundary shapes survive the budget path unchanged or with pros
 	// style, so the line is ordinary content. The body must be BLANK for this to
 	// decide anything: with content in the block both paths keep it, and the first
 	// version of this case passed whether the guard was present or not.
-	const info = trimToTokenBudgetWithClosedFence(F3 + " " + F4 + "\n\n" + F3, 200);
-	assert.equal(info, F3 + " " + F4 + "\n\n" + F3, "a marker-bearing info string was rewritten");
+	const inline = F3 + " " + F4 + "\n\n" + F3;
+	const info = trimToTokenBudgetWithClosedFence(inline + "\n\n" + F3, 200);
+	assert.equal(info, inline + "\n\n" + F3, "a marker-bearing info string was rewritten");
+	// So a single marker after it opens a block, which is closed like any other.
+	assert.equal(findUnclosedFence(trimToTokenBudgetWithClosedFence(inline, 200)), null);
+	assert.notEqual(findUnclosedFence(inline), null);
 	// (d) Two sequential fences: the scan must resume OUTSIDE the first block. If it
 	// does not, the second block is re-scanned from inside and lines duplicate.
 	const two = trimToTokenBudgetWithClosedFence(
@@ -1537,4 +1542,65 @@ test("#182 regression: CRLF blank lines do not stop the heading run", () => {
 			`budget ${budget} returned no document text: ${JSON.stringify(out.slice(0, 40))}`,
 		);
 	}
+});
+
+// Recurrence prevented (audit, 2026-12): three copies of "split at headings", two of which
+// took a shell comment inside a code block for a heading. A trimmed page then listed the
+// comment as an omitted section and could keep half a code block.
+test("a comment inside a code block is not a heading: prune, diff and outline agree", async () => {
+	const { diffContent } = await import("../src/content-diff.ts");
+	const { extractOutline } = await import("../src/outline.ts");
+	// The indented and longer markers pin the one fence grammar, not just the easy case.
+	for (const [open, close] of [["```sh", "```"], ["    ```sh", "    ```"], ["````sh\n```", "````"]]) {
+		const page = (step) =>
+			`# Guide\n\nIntro.\n\n## Setup\n\n${open}\n# install it first\nnpm ${step}\n${close}\n\n## Use\n\n${"Words to read here. ".repeat(400)}`;
+		assert.deepEqual(extractOutline(page("ci")).headings.map((h) => h.text), ["Guide", "Setup", "Use"]);
+		assert.deepEqual(diffContent(page("ci"), page("install")).changedSections, ["## Setup"]);
+		for (const budget of [60, 120, 400]) {
+			const { content } = pruneMarkdown(page("ci"), budget);
+			assert.doesNotMatch(content, /^\s*- install it first/m, `budget ${budget}`);
+			assert.equal(findUnclosedFence(content), null, `budget ${budget}: ${content.slice(-300)}`);
+		}
+	}
+});
+
+test("a cut never ends inside a code block, nor names a line of it", async () => {
+	const { extractOutline } = await import("../src/outline.ts");
+	const code = (first) => `# Guide\n\nIntro.\n\n## Setup\n\n\`\`\`sh\n${first}\n${"npm ci --flag\n".repeat(60)}\`\`\`\n\n## Use\n\nshort words here.\n`;
+	for (const first of ["# install it first", "a: 1\n---"]) {
+		const { content } = pruneMarkdown(code(first), 60);
+		assert.doesNotMatch(content, /install it first/);
+		assert.equal(findUnclosedFence(content), null, content.slice(-200));
+	}
+	const long = `# Guide\n\n${"Lead words here. ".repeat(300)}\n\n${code("# install it first").slice(9)}`;
+	assert.doesNotMatch(applyTokenBudget(long, 100), /install it first/);
+	assert.equal(extractOutline(long).headings.length, 3);
+});
+
+// A line that is all code, "```npm i foo```", opens no block: read as one, it hid every later heading.
+test("inline code in three backticks opens no code block", async () => {
+	const { diffContent } = await import("../src/content-diff.ts");
+	const section = (n) => `## S${n}\n\n${`Words about topic${n} here. `.repeat(40)}\n\n`;
+	const page = `# Guide\n\n\`\`\`npm install foo\`\`\`\n\n${[1, 2, 3, 4, 5, 6].map(section).join("")}`;
+	assert.deepEqual(diffContent(page, page.replace("about topic5", "on it")).changedSections, ["## S5"]);
+	assert.match(pruneMarkdown(page, { maxTokens: 300, query: "topic5" }).content, /about topic5/);
+	assert.match(applyTokenBudget(page, 600, "topic5"), /about topic5/);
+});
+
+test("CSS in a code block that shows a code block is kept", async () => {
+	const { stripCssCruft } = await import("../src/content.ts");
+	const page = "````md\n```css\n.a { color: red; }\n```\n````\n\n.b { color: red; }\n\nText.";
+	const kept = stripCssCruft(page);
+	assert.ok(kept.includes("```css\n.a { color: red; }\n```\n````"), kept);
+	assert.ok(!kept.includes(".b {"), kept);
+});
+
+// Recurrence prevented: a first version of the rule re-read the line from every backtick, so this
+// one line of a page held up the whole process for 40 seconds. It takes a few milliseconds.
+test("a long line of backticks does not hold up the reader", () => {
+	const n = 320_000;
+	const line = `${"`".repeat(n)}${"x".repeat(n)}\``;
+	const start = performance.now();
+	assert.equal(findUnclosedFence(line), null);
+	assert.ok(performance.now() - start < 2_000);
 });
