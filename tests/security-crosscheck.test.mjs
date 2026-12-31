@@ -1,8 +1,7 @@
 // ─── Security cross-check + additive hardening tests ─────────────────
 //
 // Verifies the four inspiration-survey cross-checks (docs/inspirations8.md):
-//   1. Redirect re-validation  — fastSsrfBlock() gates redirect hops /
-//                                subresources in the Playwright fallback.
+//   1. Addresses refused without a name lookup, as a redirect may name them.
 //   2. IPv6 blocked-range coverage — NAT64, RFC 6666 discard-only floor,
 //                                198.18.0.0/15 benchmarking, IPv4-mapped hex.
 //   3. Dangerous service-port blocklist (additive, allow-list aware).
@@ -19,7 +18,6 @@ import {
 	isCloudMetadataIp,
 	isNeverPublicFloorIp,
 	isDangerousPort,
-	fastSsrfBlock,
 	parseAllowRanges,
 	setSsrfAllowRangesForTest,
 } from "../src/security.ts";
@@ -37,53 +35,45 @@ function resolverReturning(addresses) {
 		}));
 }
 
-// ═══ Item 1: redirect re-validation (fastSsrfBlock) ══════════════════
+// ═══ Item 1: addresses refused without a lookup ══════════════════
 
-test("fastSsrfBlock: literal metadata IP redirect is blocked", () => {
-	const v = fastSsrfBlock("http://169.254.169.254/latest/meta-data/");
+test("validateUrlForSsrf: literal metadata IP redirect is blocked", async () => {
+	const v = await validateUrlForSsrf("http://169.254.169.254/latest/meta-data/");
 	assert.equal(v.dangerous, true);
 });
 
-test("fastSsrfBlock: localhost / loopback redirect is blocked", () => {
-	assert.equal(fastSsrfBlock("http://localhost/admin").dangerous, true);
-	assert.equal(fastSsrfBlock("http://127.0.0.1/").dangerous, true);
+test("validateUrlForSsrf: localhost / loopback redirect is blocked", async () => {
+	assert.equal((await validateUrlForSsrf("http://localhost/admin")).dangerous, true);
+	assert.equal((await validateUrlForSsrf("http://127.0.0.1/")).dangerous, true);
 });
 
-test("fastSsrfBlock: private-prefix hostname redirect is blocked", () => {
-	assert.equal(fastSsrfBlock("http://10.0.0.5/").dangerous, true);
-	assert.equal(fastSsrfBlock("http://192.168.1.1/").dangerous, true);
-	assert.equal(fastSsrfBlock("http://172.16.0.1/").dangerous, true);
-	assert.equal(fastSsrfBlock("http://internal.local/").dangerous, true);
+test("validateUrlForSsrf: private-prefix hostname redirect is blocked", async () => {
+	assert.equal((await validateUrlForSsrf("http://10.0.0.5/")).dangerous, true);
+	assert.equal((await validateUrlForSsrf("http://192.168.1.1/")).dangerous, true);
+	assert.equal((await validateUrlForSsrf("http://172.16.0.1/")).dangerous, true);
+	assert.equal((await validateUrlForSsrf("http://internal.local/")).dangerous, true);
 });
 
-test("fastSsrfBlock: literal IPv6 loopback redirect is blocked", () => {
-	assert.equal(fastSsrfBlock("http://[::1]/").dangerous, true);
+test("validateUrlForSsrf: literal IPv6 loopback redirect is blocked", async () => {
+	assert.equal((await validateUrlForSsrf("http://[::1]/")).dangerous, true);
 });
 
-test("fastSsrfBlock: public URL is allowed", () => {
-	assert.equal(fastSsrfBlock("https://example.com/page").dangerous, false);
-});
-
-test("fastSsrfBlock: non-http scheme is not gated", () => {
-	assert.equal(fastSsrfBlock("about:blank").dangerous, false);
-});
-
-test("fastSsrfBlock: unparseable URL fails closed", () => {
-	const v = fastSsrfBlock("not a url");
+test("validateUrlForSsrf: unparseable URL fails closed", async () => {
+	const v = await validateUrlForSsrf("not a url");
 	assert.equal(v.dangerous, true);
 	assert.equal(v.reason, "unparseable");
 });
 
-test("fastSsrfBlock: dangerous port on a literal public IP is blocked", () => {
-	const v = fastSsrfBlock("http://8.8.8.8:6379/");
+test("validateUrlForSsrf: dangerous port on a literal public IP is blocked", async () => {
+	const v = await validateUrlForSsrf("http://8.8.8.8:6379/");
 	assert.equal(v.dangerous, true);
 	assert.equal(v.reason, "dangerous-port");
 });
 
-test("fastSsrfBlock: metadata floor survives an allow-list in the redirect guard", () => {
+test("validateUrlForSsrf: metadata floor survives an allow-list", async () => {
 	setSsrfAllowRangesForTest(parseAllowRanges("169.254.0.0/16"));
 	try {
-		assert.equal(fastSsrfBlock("http://169.254.169.254/").dangerous, true);
+		assert.equal((await validateUrlForSsrf("http://169.254.169.254/")).dangerous, true);
 	} finally {
 		setSsrfAllowRangesForTest(null);
 	}

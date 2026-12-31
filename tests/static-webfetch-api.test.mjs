@@ -103,6 +103,23 @@ test("fails closed when a hostname has no validated DNS pins", async () => {
 	assert.deepEqual(calls.transports, []);
 });
 
+test("an unescaped address in a redirect is encoded once", async () => {
+	const { fetchPage, calls } = runtime({
+		request: async (url) => {
+			calls.requests.push(url);
+			return url.endsWith("/start")
+				? response({
+						url,
+						status: 302,
+						headers: { location: Buffer.from("/café").toString("latin1") },
+					})
+				: response({ url, headers: { "content-type": "text/plain" }, body: "ok" });
+		},
+	});
+	await fetchPage("https://a.example/start", { format: "raw" });
+	assert.equal(calls.requests[1], "https://a.example/caf%C3%A9");
+});
+
 test("validates and DNS-pins every redirect hop", async () => {
 	const responses = [
 		response({

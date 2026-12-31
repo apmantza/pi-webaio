@@ -21,6 +21,20 @@ const SNIFF_SAMPLE_CHARS = 100;
 const BINARY_SNIFF_BYTES = 4096;
 
 /**
+ * The `Location` header. Header bytes arrive as Latin-1 text, but servers do
+ * send unescaped UTF-8 (`/café`), which would then be encoded twice.
+ */
+export function locationHeader(headers: { get(name: string): string | null }): string | null {
+	const raw = headers.get("location");
+	if (!raw || !/[\x80-\xff]/.test(raw) || /[^\x00-\xff]/.test(raw)) return raw;
+	try {
+		return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(raw, "latin1"));
+	} catch {
+		return raw;
+	}
+}
+
+/**
  * Collapse runs of horizontal whitespace, strip carriage returns, trim
  * every line, and drop the empty ones. Used to turn raw `textContent`
  * into readable plain text.

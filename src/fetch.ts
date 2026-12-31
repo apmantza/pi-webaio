@@ -9,8 +9,7 @@ import {
 	throwIfAborted,
 	withCallSignal,
 } from "./call-context.ts";
-import { fetch as wreqFetch, getProfiles as wreqGetProfiles } from "wreq-js";
-import type { BrowserProfile, EmulationOS } from "wreq-js";
+import { getProfiles as wreqGetProfiles } from "wreq-js";
 import { isIP } from "node:net";
 // The stealth script is the single shared module also used by the CDP-based
 // search extractors (extractors/common.mjs). It's imported via the
@@ -27,11 +26,13 @@ import {
 	getSharedBrowserPool,
 } from "./browser-pool.ts";
 import {
-	fastSsrfBlock,
 	scanForSecrets,
 	ssrfVerdictToFetchError,
 	validateUrlForSsrf,
 } from "./security.ts";
+import { guardPage } from "./browser-guard.ts";
+import { checkedFetch } from "./checked-fetch.ts";
+import { isFetchError } from "./tools/fetch-error.ts";
 import type { FetchOpts } from "./types.ts";
 import {
 	getStartingStrategy,
@@ -437,42 +438,6 @@ export async function waitForBotProtectionToClear(
 }
 
 /**
- * Install a per-request SSRF guard on a Playwright page. Intercepts EVERY
- * request the page makes — the initial navigation, each redirect hop, and
- * all subresources (img/script/xhr) — and aborts any whose URL fails the
- * synchronous {@link fastSsrfBlock} check (literal private/metadata IPs,
- * blocked metadata hostnames, `.local`, private prefixes, dangerous ports).
- *
- * This closes the redirect gap in the browser fallback: `page.goto` follows
- * redirects internally and `--host-resolver-rules` only pins the INITIAL
- * host, so without this guard a public page could 302 the headless browser
- * into `http://169.254.169.254/` or `http://localhost/`. Best-effort: any
- * error registering the route degrades to the pre-existing behavior rather
- * than failing the fetch.
- */
-function installSsrfRedirectGuard(page: any): void {
-	try {
-		const routePromise = page.route("**/*", (route: any) => {
-			let reqUrl = "";
-			try {
-				reqUrl = route.request().url();
-			} catch {
-				reqUrl = "";
-			}
-			const verdict = fastSsrfBlock(reqUrl);
-			if (verdict.dangerous) {
-				return route.abort("blockedbyclient");
-			}
-			return route.continue();
-		});
-		// page.route returns a promise in modern Playwright; swallow errors.
-		Promise.resolve(routePromise).catch(() => {});
-	} catch {
-		/* best-effort — never fail the fetch over guard registration */
-	}
-}
-
-/**
  * Close a page or browser as soon as the current call is cancelled, so its
  * pending navigation rejects at once. Returns the function that stops watching.
  */
@@ -540,16 +505,16 @@ export async function fetchWithPlaywright(
 	const pinnedLaunchArgs = buildHostResolverRules(pinnedHost, ssrf.pinnedIps);
 	throwIfAborted();
 	if (pool) {
-		// (redirect guard installed per-page below, after acquirePage)
 		let pooled: Awaited<
 			ReturnType<NonNullable<FetchOpts["browserPool"]>["acquirePage"]>
 		> | null = null;
 		let stopWatching: (() => void) | undefined;
+		let refusal: Awaited<ReturnType<typeof guardPage>> | undefined;
 
 		try {
 			pooled = await pool.acquirePage();
 			stopWatching = closeOnAbort(pooled.page);
-			installSsrfRedirectGuard(pooled.page);
+			refusal = await guardPage(pooled.page);
 			await applyStealth(pooled.page);
 			const navTimeouts = requireTime();
 			const nav = await pooled.page.goto(url, {
@@ -560,6 +525,7 @@ export async function fetchWithPlaywright(
 			const html = await waitForBotProtectionToClear(pooled.page, {
 				timeoutMs: requireTime().botWaitTimeoutMs,
 			});
+			if (await refusal()) throw await refusal();
 			if (statusOut) statusOut.url = pooled.page.url?.();
 			await injectCookiesFromPlaywright(
 				pooled.page,
@@ -569,6 +535,8 @@ export async function fetchWithPlaywright(
 			);
 			return html;
 		} catch {
+			const refused = await refusal?.();
+			if (refused) throw refused;
 			/* fall through to per-request browser below */
 		} finally {
 			stopWatching?.();
@@ -587,6 +555,7 @@ export async function fetchWithPlaywright(
 		for (const opts of [{ channel: "chrome" as const }, {}]) {
 			let browser: any = null;
 			let stopWatching: (() => void) | undefined;
+			let refusal: Awaited<ReturnType<typeof guardPage>> | undefined;
 			if (callAborted()) break;
 			try {
 				requireTime();
@@ -600,7 +569,7 @@ export async function fetchWithPlaywright(
 				});
 				stopWatching = closeOnAbort(browser);
 				const page = await browser.newPage();
-				installSsrfRedirectGuard(page);
+				refusal = await guardPage(page);
 				await applyStealth(page);
 				const navTimeouts = requireTime();
 				const nav = await page.goto(url, {
@@ -611,6 +580,7 @@ export async function fetchWithPlaywright(
 				const html = await waitForBotProtectionToClear(page, {
 					timeoutMs: requireTime().botWaitTimeoutMs,
 				});
+				if (await refusal()) throw await refusal();
 				if (statusOut) statusOut.url = page.url?.();
 				await injectCookiesFromPlaywright(
 					page,
@@ -620,13 +590,16 @@ export async function fetchWithPlaywright(
 				);
 				return html;
 			} catch {
+				const refused = await refusal?.();
+				if (refused) throw refused;
 				/* try next launch option */
 			} finally {
 				stopWatching?.();
 				await browser?.close().catch(() => {});
 			}
 		}
-	} catch {
+	} catch (err) {
+		if (isFetchError(err)) throw err;
 		if (!_pwWarned) {
 			debug(
 				"fetch",
@@ -659,8 +632,7 @@ export async function fetchWithPlaywright(
 //   1. validateUrlForSsrf() — the fail-closed pre-flight check at the top of
 //      fetchWithPlaywright, which validates ALL resolved IPs incl. the
 //      absolute cloud-metadata floor and throws on any abnormal condition; and
-//   2. installSsrfRedirectGuard() — installed per-page in the pooled branch,
-//      re-validating every redirect hop + subresource via fastSsrfBlock().
+//   2. guardPage() — which checks every request of the browser, redirects too.
 // The --host-resolver-rules pinning is defense-in-depth on top of the already
 // fail-closed pre-flight check (it only closes a re-resolve TOCTOU window), so
 // pooling the render does not regress the SSRF guarantee. As a further safety
@@ -857,40 +829,14 @@ export async function readResponseTextWithProgress(
 
 // ─── Core fetch with retry ─────────────────────────────────────────
 
-// H1 — DNS-pinning limitation (primary fetcher):
-// wreq-js (the primary fetcher) is a native Rust/NAPI binding. Its
-// RequestInit / CreateTransportOptions / CreateSessionOptions expose NO
-// dispatcher / agent / connect / `lookup` hook — DNS resolution and TCP
-// connect happen entirely inside the native layer. We therefore cannot
-// inject createPinnedLookup() into this path, so a small re-resolve TOCTOU
-// window remains between the pre-flight validateUrlForSsrf() check below and
-// wreq's own connect. Mitigations in place: (a) the pre-flight check is
-// fail-closed and validates ALL resolved IPs incl. the absolute cloud-
-// metadata floor; (b) the Playwright fallback path IS pinned via
-// --host-resolver-rules (see fetchWithPlaywright / buildHostResolverRules)
-// AND installs a per-request SSRF route guard (installSsrfRedirectGuard)
-// that re-validates every redirect hop and subresource via fastSsrfBlock().
-// KNOWN LIMITATION: wreq-js follows redirects internally (`redirect: "follow"`)
-// with no redirect hook, so a server-side 30x from a public URL to a
-// private/metadata address on THIS rung is not re-validated hop-by-hop — the
-// initial dial is still protected by the pre-flight check + metadata floor.
-// If wreq-js ever exposes a connect or redirect hook, wire
-// createPinnedLookup(validation.pinnedIps) and per-hop fastSsrfBlock() here.
+// H1: checkedFetch() refuses private addresses, on every redirect too. It does
+// not pin: wreq-js looks the name up again when it connects, so a host that
+// answers the check and the connection differently still gets through. wreq-js
+// can pin (`resolve`), but not for a session, which every batch and pull uses.
 async function fetchWithRetry(
 	url: string,
 	options: FetchOpts = {},
 ): Promise<any> {
-	// SSRF check — block local/private URLs. Throw a phase-aware FetchError
-	// (code=blocked_ssrf, phase=validation for genuine hazards; code=dns_error
-	// when the guard failed closed on an unresolvable host — a DNS problem,
-	// not an SSRF block) so the block surfaces precisely instead of degrading
-	// to the generic unknown/downloading fallback when the worker classifies
-	// the thrown error.
-	const ssrf = await validateUrlForSsrf(url);
-	if (ssrf.dangerous) {
-		throw ssrfVerdictToFetchError(url, ssrf);
-	}
-
 	let lastError: Error | null = null;
 	const maxRetries = Math.max(0, Math.floor(options.maxRetries ?? MAX_RETRIES));
 
@@ -898,21 +844,21 @@ async function fetchWithRetry(
 	for (let attempt = 0; attempt <= maxRetries; attempt++) {
 		throwIfAborted();
 		try {
-			const fetchFn = options.wreqSession
-				? (u: string, init: any) => options.wreqSession.fetch(u, init)
-				: wreqFetch;
-			const res = await fetchFn(url, {
-				redirect: "follow",
-				headers: {
-					...buildHeaders(options.browser, options.os),
-					...options.headers,
+			const res = await checkedFetch(
+				url,
+				{
+					headers: {
+						...buildHeaders(options.browser, options.os),
+						...options.headers,
+					},
+					browser: options.browser ?? DEFAULT_BROWSER,
+					os: options.os ?? DEFAULT_OS,
+					timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+					...(options.proxy ? { proxy: options.proxy } : {}),
+					...(signal ? { signal } : {}),
 				},
-				browser: (options.browser ?? DEFAULT_BROWSER) as BrowserProfile,
-				os: (options.os ?? DEFAULT_OS) as EmulationOS,
-				timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-				...(options.proxy ? { proxy: options.proxy } : {}),
-				...(signal ? { signal } : {}),
-			});
+				options.wreqSession,
+			);
 
 			if (!res) {
 				throw new Error("fetch failed — no response");
@@ -1324,20 +1270,20 @@ export async function smartFetch(
 		const signal = withCallSignal();
 		for (const fb of fallbackBrowsers) {
 			throwIfAborted();
-			const fetchFn = options.wreqSession
-				? (u: string, init: any) => options.wreqSession.fetch(u, init)
-				: wreqFetch;
 			let fbRes: any;
 			try {
-				fbRes = await fetchFn(url, {
-					redirect: "follow",
-					headers,
-					browser: fb as BrowserProfile,
-					os: (options.os ?? DEFAULT_OS) as EmulationOS,
-					timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-					...(options.proxy ? { proxy: options.proxy } : {}),
-					...(signal ? { signal } : {}),
-				});
+				fbRes = await checkedFetch(
+					url,
+					{
+						headers,
+						browser: fb,
+						os: options.os ?? DEFAULT_OS,
+						timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+						...(options.proxy ? { proxy: options.proxy } : {}),
+						...(signal ? { signal } : {}),
+					},
+					options.wreqSession,
+				);
 			} catch (err) {
 				// Network-level failure (timeout, reset, …) — record and try next.
 				ladderAttempts.push({ profile: fb, error: describeLadderError(err) });

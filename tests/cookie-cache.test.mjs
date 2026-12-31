@@ -301,6 +301,10 @@ function makeFakeBrowserPool() {
 		},
 		async acquirePage() {
 			acquireCount++;
+			const cdp = {
+				on() {},
+				send: async () => ({ frameTree: { frame: { id: "main" } } }),
+			};
 			const page = {
 				async addInitScript() {},
 				async goto() {},
@@ -310,7 +314,11 @@ function makeFakeBrowserPool() {
 							{ name: "session", value: "abc123", domain: "example.com", path: "/" },
 						];
 					},
+					browser: () => ({ newBrowserCDPSession: async () => cdp }),
+					newCDPSession: async () => cdp,
 				}),
+				on() {},
+				once() {},
 				async content() {
 					return REAL_HTML;
 				},

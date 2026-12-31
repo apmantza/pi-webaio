@@ -21,6 +21,7 @@ import {
 	looksBinary,
 	normalizeContentType,
 	sniffContentType,
+	locationHeader,
 } from "./http-text.ts";
 import { redactSecrets } from "./redact.ts";
 import { RETRYABLE_STATUS } from "./retry-policy.ts";
@@ -731,7 +732,7 @@ function headersForCrossOriginRedirect(
 
 function redirectTarget(response: StaticResponse, currentUrl: string): string | null {
 	if (!REDIRECT_STATUS.has(response.status)) return null;
-	const location = response.headers.get("location");
+	const location = locationHeader(response.headers);
 	if (!location) return null;
 	try {
 		return new URL(location, currentUrl).href;

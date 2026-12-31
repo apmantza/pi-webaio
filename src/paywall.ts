@@ -18,13 +18,15 @@ import {
 	throwIfAborted,
 	withCallSignal,
 } from "./call-context.ts";
-import { fetch as wreqFetch } from "wreq-js";
+import { guardPage } from "./browser-guard.ts";
+import { checkedFetch } from "./checked-fetch.ts";
 import {
 	fetchWithPlaywright,
 	buildHeaders,
 	readResponseTextWithProgress,
 	DEFAULT_TIMEOUT_MS,
 } from "./fetch.ts";
+import { ssrfVerdictToFetchError, validateUrlForSsrf } from "./security.ts";
 import { PAYWALL_SITES, PAYWALL_GROUPS } from "./paywall-sites.ts";
 import type { BypassStrategyType, PaywallStrategy } from "./paywall-sites.ts";
 import { stripWww } from "./domain.ts";
@@ -485,19 +487,14 @@ async function tryBotUAFetch(
 			"Accept-Language": "en-US,en;q=0.9",
 		};
 		// Googlebot and Bingbot don't send Sec-Ch-Ua
-		const fetchFn = opts.wreqSession
-			? (u: string, init: any) => opts.wreqSession.fetch(u, init)
-			: wreqFetch;
-
-		const res = await fetchFn(url, {
-			redirect: "follow",
+		const res = await checkedFetch(url, {
 			headers,
-			browser: (opts.browser ?? "chrome_145") as any,
-			os: (opts.os ?? "windows") as any,
+			browser: opts.browser ?? "chrome_145",
+			os: opts.os ?? "windows",
 			timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 			...(opts.proxy ? { proxy: opts.proxy } : {}),
 			signal: withCallSignal(),
-		});
+		}, opts.wreqSession);
 		if (!res?.ok) return null;
 
 		const { text } = await readResponseTextWithProgress(res, opts.timeoutMs);
@@ -670,7 +667,7 @@ async function tryBlockJSFetch(
 		blockPatterns,
 		strategy.domOverride !== false,
 		opts.browserPool,
-	);
+	).catch(() => null); // refused by the guard: this step found nothing
 	if (!html) return null;
 
 	const paywall = detectPaywall(html);
@@ -694,6 +691,8 @@ async function fetchWithBypass(
 	domOverride: boolean,
 	browserPool?: any,
 ): Promise<string | null> {
+	const verdict = await validateUrlForSsrf(url);
+	if (verdict.dangerous) throw ssrfVerdictToFetchError(url, verdict);
 	// We can't use the existing fetchWithPlaywright because it doesn't
 	// support route aborts. Inline a small wrapper here.
 	try {
@@ -752,6 +751,7 @@ async function runBypassPage(
 	blockPatterns: string[],
 	domOverride: boolean,
 ): Promise<string> {
+	const refusal = await guardPage(page);
 	// Build route handlers. Playwright's route() supports glob and
 	// string URLs; we just need to match on the substring.
 	for (const pattern of blockPatterns) {
@@ -797,7 +797,10 @@ async function runBypassPage(
 		await page.waitForTimeout(300);
 	}
 
-	return await page.content();
+	const html = await page.content();
+	const refused = await refusal();
+	if (refused) throw refused;
+	return html;
 }
 
 // ─── Master orchestrator ───────────────────────────────────────────
@@ -919,22 +922,18 @@ async function tryCustomUAFetch(
 	opts: BypassOptions,
 ): Promise<BypassFetchResult | null> {
 	try {
-		const fetchFn = opts.wreqSession
-			? (u: string, init: any) => opts.wreqSession.fetch(u, init)
-			: wreqFetch;
-		const res = await fetchFn(url, {
-			redirect: "follow",
+		const res = await checkedFetch(url, {
 			headers: {
 				"User-Agent": ua,
 				Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 				"Accept-Language": "en-US,en;q=0.9",
 			},
-			browser: (opts.browser ?? "chrome_145") as any,
-			os: (opts.os ?? "windows") as any,
+			browser: opts.browser ?? "chrome_145",
+			os: opts.os ?? "windows",
 			timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 			...(opts.proxy ? { proxy: opts.proxy } : {}),
 			signal: withCallSignal(),
-		});
+		}, opts.wreqSession);
 		if (!res?.ok) return null;
 		const { text } = await readResponseTextWithProgress(res, opts.timeoutMs);
 		const paywall = detectPaywall(text);
@@ -960,18 +959,14 @@ async function tryGoogleRefererFetch(
 			...buildHeaders(opts.browser, opts.os),
 			Referer: "https://www.google.com/",
 		};
-		const fetchFn = opts.wreqSession
-			? (u: string, init: any) => opts.wreqSession.fetch(u, init)
-			: wreqFetch;
-		const res = await fetchFn(url, {
-			redirect: "follow",
+		const res = await checkedFetch(url, {
 			headers,
-			browser: (opts.browser ?? "chrome_145") as any,
-			os: (opts.os ?? "windows") as any,
+			browser: opts.browser ?? "chrome_145",
+			os: opts.os ?? "windows",
 			timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 			...(opts.proxy ? { proxy: opts.proxy } : {}),
 			signal: withCallSignal(),
-		});
+		}, opts.wreqSession);
 		if (!res?.ok) return null;
 		const { text } = await readResponseTextWithProgress(res, opts.timeoutMs);
 		const paywall = detectPaywall(text);
@@ -998,18 +993,14 @@ async function tryNoCookiesFetch(
 			...buildHeaders(opts.browser, opts.os),
 			Cookie: "", // tell the server we accept no cookies
 		};
-		const fetchFn = opts.wreqSession
-			? (u: string, init: any) => opts.wreqSession.fetch(u, init)
-			: wreqFetch;
-		const res = await fetchFn(url, {
-			redirect: "follow",
+		const res = await checkedFetch(url, {
 			headers,
-			browser: (opts.browser ?? "chrome_145") as any,
-			os: (opts.os ?? "windows") as any,
+			browser: opts.browser ?? "chrome_145",
+			os: opts.os ?? "windows",
 			timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 			...(opts.proxy ? { proxy: opts.proxy } : {}),
 			signal: withCallSignal(),
-		});
+		}, opts.wreqSession);
 		if (!res?.ok) return null;
 		const { text } = await readResponseTextWithProgress(res, opts.timeoutMs);
 		const paywall = detectPaywall(text);
