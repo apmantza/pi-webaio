@@ -53,7 +53,8 @@ export function judgeEngine(entries) {
 	// After a refusal the next searches skip the engine. Skipped every time, it never ran.
 	const answers = seen.filter((status) => status !== "skipped");
 	const refused = answers.length > 0 && answers.every((status) => REFUSED.has(status));
-	return { verdict: refused ? "refused" : "broken", why: seen.join(", ") };
+	const said = [...new Set(entries.map((one) => one?.detail || one?.status || "missing"))];
+	return { verdict: refused ? "refused" : "broken", why: said.join(", ") };
 }
 
 /** How our own error messages name a refusal. */
@@ -129,7 +130,13 @@ async function main() {
 	process.env.PI_WEBAIO_CACHE_DIR = cache;
 	const { callTool, closeBrowser } = await import("../src/sdk.ts");
 	try {
-		const rows = await check(async (args) => (await callTool("aio-websearch", args)).result);
+		const rows = await check(async (args) => {
+			const { result, details } = await callTool("aio-websearch", args);
+			const google = result.engines?.google;
+			// Only Google says more than a status, and only here.
+			if (google && google.status !== "ok") google.detail = details?.googleStatus;
+			return result;
+		});
 		const table = report(rows);
 		process.stdout.write(table);
 		if (process.env.GITHUB_STEP_SUMMARY) {

@@ -48,6 +48,7 @@ jobs:
         env:
           # GitHub's search allows few requests from a shared address without it.
           GITHUB_TOKEN: ${{ github.token }}
+          PI_WEBAIO_DEBUG: "1"
         run: npm run check:live
 
   bench:

@@ -79,6 +79,11 @@ test("a platform's refusal is told from our own failure", () => {
 	assert.equal(judgePlatform({ ok: true, results: [] }).verdict, "broken");
 });
 
+test("an engine's own words are the reason, when it gives them", () => {
+	const row = judgeEngine([{ status: "error", detail: "error (no Chrome)" }, { status: "timeout" }]);
+	assert.deepEqual(row, { verdict: "broken", why: "error (no Chrome), timeout" });
+});
+
 test("the report stays one table when an error has a bar or a line break", () => {
 	const lines = report([{ name: "a|b", verdict: "broken", why: "x\ny" }]).trim().split("\n");
 	assert.equal(lines.length, 3);
