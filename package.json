@@ -156,6 +156,7 @@
     "changelog:user:check": "node scripts/changelog-user.mjs --check",
     "release:backfill-notes": "node scripts/backfill-github-releases.mjs",
     "diagnose:fingerprint": "node --experimental-strip-types scripts/fingerprint-diagnostics.mjs",
+    "check:live": "node --experimental-strip-types scripts/live-check.mjs",
     "diagnose:backends": "node scripts/diagnose-backends.mjs",
     "bench": "node --experimental-strip-types scripts/bench-extraction.mjs",
     "bench:google-cdp": "node --experimental-strip-types scripts/bench-google-cdp.mjs",

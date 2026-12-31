@@ -32,6 +32,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgsOrExit } from "./lib/cli.mjs";
 import { pullPageEnhanced } from "../src/content.ts";
 import { estimateTokens } from "../src/token-count.ts";
+import { closeBrowsers } from "../src/browser-lifetime.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -576,7 +577,8 @@ async function main() {
 		}
 	}
 
-	process.stdout.write(
+	// Progress goes to stderr: with --json, stdout is the scorecard file.
+	process.stderr.write(
 		`Running benchmark on ${corpus.length} URLs (concurrency=${args.concurrency}, timeout=${ms(args.timeout)})...\n`,
 	);
 
@@ -584,7 +586,7 @@ async function main() {
 		concurrency: args.concurrency,
 		timeout: args.timeout,
 		onProgress: (entry, idx, total) => {
-			process.stdout.write(`  [${idx}/${total}] ${entry.url}\n`);
+			process.stderr.write(`  [${idx}/${total}] ${entry.url}\n`);
 		},
 	});
 
@@ -610,9 +612,7 @@ async function main() {
 	}
 
 	// Exit 1 if regressions found
-	if (regressions && regressions.length > 0) {
-		process.exit(1);
-	}
+	if (regressions && regressions.length > 0) process.exitCode = 1;
 }
 
 // Only run when invoked as the main script, not when imported by tests.
@@ -621,8 +621,13 @@ if (
 	(process.argv[1].endsWith("bench-extraction.mjs") ||
 		process.argv[1].endsWith("bench-extraction"))
 ) {
-	main().catch((err) => {
-		process.stderr.write(`${String(err.stack || err.message || err)}\n`);
-		process.exit(1);
-	});
+	main()
+		.catch((err) => {
+			process.stderr.write(`${String(err.stack || err.message || err)}\n`);
+			process.exitCode = 1;
+		})
+		// The browser kept warm for the next fetch, or a fetch given up on, would
+		// hold the process: the weekly run hung until GitHub's 6 h limit.
+		.then(closeBrowsers)
+		.finally(() => process.exit());
 }
