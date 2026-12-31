@@ -27,13 +27,18 @@ import {
 	LAZY_TOOL_NAMES,
 } from "./tools/lazy.ts";
 import type { RegisteredTool } from "./tools/lazy.ts";
-import { initUserExtractors } from "./verticals/registry.ts";
 import {
-	loadContentCacheFromDisk,
-	loadSearchCacheFromDisk,
-	cleanupSessionCache,
-	SESSION_CACHE_CLEANUP_MS,
-} from "./session-store.ts";
+	runInCallContext,
+	type CallPolicy,
+	type ProviderTransport,
+} from "./call-context.ts";
+import {
+	OUTPUT_SCHEMAS,
+	type ToolName,
+	type ToolOutputs,
+} from "./tools/output-schemas.ts";
+import type { ToolParams } from "./tools/params.ts";
+import { failed, toolErrorFrom } from "./tools/tool-result.ts";
 
 // ─── Runtime state ──────────────────────────────────────────────────────────
 // Caches are warmed once (idempotent); tool modules are loaded + captured once
@@ -52,8 +57,24 @@ export interface RunToolResult {
 }
 
 export interface RunToolOptions {
+	/** Cancels the call: it rejects at once and the work below it stops. */
 	signal?: AbortSignal;
 	onUpdate?: (update: unknown) => void;
+	/**
+	 * Sends requests to the keyed providers for the tool, adding the key. With
+	 * one set, keys on this machine are ignored.
+	 */
+	providers?: ProviderTransport;
+	/** Limits this call must keep. */
+	policy?: CallPolicy;
+}
+
+export interface CallToolResult<N extends ToolName> {
+	/** The same text `runTool` returns. */
+	text: string;
+	/** The typed result. Check `ok` first; on failure `error` says why. */
+	result: ToolOutputs[N];
+	details: Record<string, unknown> | undefined;
 }
 
 export interface ToolInfo {
@@ -64,6 +85,8 @@ export interface ToolInfo {
 	promptGuidelines: string[];
 	/** Clean JSON Schema (no TypeBox $schema/$id metadata). */
 	parameters: Record<string, unknown>;
+	/** JSON Schema of the typed result `callTool` returns. */
+	outputSchema: Record<string, unknown>;
 }
 
 /**
@@ -72,9 +95,21 @@ export interface ToolInfo {
  */
 export async function initRuntime(): Promise<void> {
 	_ready ??= (async () => {
-		await Promise.all([loadSearchCacheFromDisk(), loadContentCacheFromDisk()]);
+		// Loaded here, not at import: a host may still choose the cache directory
+		// (`PI_WEBAIO_CACHE_DIR`), which these modules read once as they load.
+		const [store, { initUserExtractors }] = await Promise.all([
+			import("./session-store.ts"),
+			import("./verticals/registry.ts"),
+		]);
+		await Promise.all([
+			store.loadSearchCacheFromDisk(),
+			store.loadContentCacheFromDisk(),
+		]);
 		await initUserExtractors();
-		setInterval(cleanupSessionCache, SESSION_CACHE_CLEANUP_MS).unref();
+		setInterval(
+			store.cleanupSessionCache,
+			store.SESSION_CACHE_CLEANUP_MS,
+		).unref();
 	})();
 	return _ready;
 }
@@ -87,10 +122,13 @@ async function loadTool(name: string): Promise<RegisteredTool> {
 	if (!pending) {
 		const def = lazyTools.find((t) => t.name === name);
 		if (!def) throw new Error(`Unknown tool: ${name}`);
-		pending = loadRegisteredTool(def.load).then((tool) => {
-			_runtimes.set(name, tool);
-			return tool;
-		});
+		pending = loadRegisteredTool(def.load)
+			.then((tool) => {
+				_runtimes.set(name, tool);
+				return tool;
+			})
+			// A failed load must not be what every later call gets.
+			.finally(() => _loading.delete(name));
 		_loading.set(name, pending);
 	}
 	return pending;
@@ -105,6 +143,7 @@ export function listTools(): ToolInfo[] {
 		promptSnippet: t.promptSnippet,
 		promptGuidelines: t.promptGuidelines,
 		parameters: t.parameters,
+		outputSchema: OUTPUT_SCHEMAS[t.name],
 	}));
 }
 
@@ -114,8 +153,38 @@ export function getToolSchema(name: string): Record<string, unknown> | undefined
 	return t?.parameters;
 }
 
-export function isTool(name: string): boolean {
+export function isTool(name: string): name is ToolName {
 	return lazyTools.some((t) => t.name === name);
+}
+
+async function execute(
+	name: string,
+	params: object,
+	opts: RunToolOptions,
+): Promise<unknown> {
+	const tool = await loadTool(name);
+	return runInCallContext(
+		{ providers: opts.providers, policy: opts.policy },
+		() =>
+			tool.execute(
+				`sdk-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+				params,
+				opts.signal,
+				opts.onUpdate,
+			),
+	);
+}
+
+function firstText(result: unknown): string {
+	const content = (result as { content?: unknown }).content;
+	if (!Array.isArray(content)) return "";
+	const first = content.find(
+		(item): item is { text: string } =>
+			Boolean(item) &&
+			typeof item === "object" &&
+			typeof (item as { text?: unknown }).text === "string",
+	);
+	return first?.text ?? "";
 }
 
 /**
@@ -127,26 +196,9 @@ export async function runTool(
 	params: Record<string, unknown>,
 	opts: RunToolOptions = {},
 ): Promise<RunToolResult> {
-	const tool = await loadTool(name);
-	const result = await tool.execute(
-		`sdk-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-		params,
-		opts.signal,
-		opts.onUpdate,
-	);
-	const content = (result as { content?: unknown }).content;
-	let text = "";
-	if (Array.isArray(content)) {
-		const first = content.find(
-			(item): item is { text: string } =>
-				Boolean(item) &&
-				typeof item === "object" &&
-				typeof (item as { text?: unknown }).text === "string",
-		);
-		if (first) text = first.text;
-	}
+	const result = await execute(name, params, opts);
 	return {
-		text,
+		text: firstText(result),
 		details: (result as { details?: Record<string, unknown> }).details,
 	};
 }
@@ -160,13 +212,51 @@ export async function runToolFull(
 	params: Record<string, unknown>,
 	opts: RunToolOptions = {},
 ): Promise<unknown> {
-	const tool = await loadTool(name);
-	return tool.execute(
-		`sdk-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-		params,
-		opts.signal,
-		opts.onUpdate,
-	);
+	return execute(name, params, opts);
+}
+
+/**
+ * Run a tool and get its typed result. A tool failure, a cancelled call and a
+ * refused one all come back as `result.ok === false` with a code; only a name
+ * that is not a tool throws.
+ */
+export async function callTool<N extends ToolName>(
+	name: N,
+	params: ToolParams[N],
+	opts: RunToolOptions = {},
+): Promise<CallToolResult<N>> {
+	if (!isTool(name)) throw new Error(`Unknown tool: ${name}`);
+	try {
+		const full = (await execute(name, params, opts)) as {
+			structuredContent?: ToolOutputs[N];
+			details?: Record<string, unknown>;
+		};
+		if (!full.structuredContent) {
+			throw new Error(`${name} returned no typed result`);
+		}
+		return {
+			text: firstText(full),
+			result: full.structuredContent,
+			details: full.details,
+		};
+	} catch (err) {
+		const error = toolErrorFrom(err);
+		return {
+			text: error.message,
+			result: failed(name, error).structuredContent as ToolOutputs[N],
+			details: undefined,
+		};
+	}
 }
 
 export { LAZY_TOOL_NAMES };
+export type {
+	CallPolicy,
+	ProviderId,
+	ProviderRequest,
+	ProviderResponse,
+	ProviderTransport,
+} from "./call-context.ts";
+export type { ToolName, ToolOutputs } from "./tools/output-schemas.ts";
+export type { ToolError, ToolErrorCode } from "./tools/tool-result.ts";
+export type * from "./tools/params.ts";

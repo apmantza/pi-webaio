@@ -12,6 +12,9 @@
 // A direct fetch-based JSON-RPC POST is used intentionally (no MCP SDK
 // client) to keep the vertical dependency-light and easy to test.
 
+import {
+	withCallSignal,
+} from "../call-context.ts";
 import type { VerticalResult } from "./types.ts";
 
 const DEEPWIKI_MCP = "https://mcp.deepwiki.com/mcp";
@@ -233,6 +236,7 @@ async function rpcCall(
 	if (id !== null) body.id = id;
 
 	const res = await fetch(DEEPWIKI_MCP, {
+		signal: withCallSignal(),
 		method: "POST",
 		headers,
 		body: JSON.stringify(body),

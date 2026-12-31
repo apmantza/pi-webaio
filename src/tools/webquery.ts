@@ -1,3 +1,4 @@
+import { failed, succeeded } from "./tool-result.ts";
 import { TOOL_METADATA } from "./lazy.ts";
 import { join, isAbsolute, resolve, relative } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -88,6 +89,15 @@ export function registerWebqueryTool(pi: ExtensionAPI): void {
 				return {
 					content: [{ type: "text", text: loaded.message + hint }],
 					details: { found: false, reason: loaded.reason, dir },
+					...failed(
+						"aio-webquery",
+						{
+							code: loaded.reason === "missing" ? "not_found" : "parse_error",
+							message: loaded.message,
+							retryable: false,
+						},
+						{ query, dir },
+					),
 				};
 			}
 
@@ -103,6 +113,7 @@ export function registerWebqueryTool(pi: ExtensionAPI): void {
 						},
 					],
 					details: { found: true, chunkCount: 0, dir },
+					...succeeded("aio-webquery", { query, dir, chunkCount: 0, hits: [] }),
 				};
 			}
 
@@ -136,6 +147,12 @@ export function registerWebqueryTool(pi: ExtensionAPI): void {
 						matchCount: 0,
 						dir,
 					},
+					...succeeded("aio-webquery", {
+						query,
+						dir,
+						chunkCount: chunks.length,
+						hits: [],
+					}),
 				};
 			}
 
@@ -173,6 +190,18 @@ export function registerWebqueryTool(pi: ExtensionAPI): void {
 						heading: chunk.heading,
 					})),
 				},
+				...succeeded("aio-webquery", {
+					query,
+					dir,
+					chunkCount: chunks.length,
+					hits: ranked.map(({ score, chunk }) => ({
+						text: chunk.text,
+						score,
+						file: chunk.file,
+						url: chunk.url,
+						heading: chunk.heading,
+					})),
+				}),
 			};
 			if (_queryCache.size >= _QUERY_CACHE_MAX) {
 				const oldest = _queryCache.keys().next().value as string | undefined;

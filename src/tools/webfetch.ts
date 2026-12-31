@@ -1,4 +1,11 @@
 import { TOOL_METADATA } from "./lazy.ts";
+import {
+	contentBudget,
+	failed,
+	succeeded,
+	toolErrorFrom,
+	type ToolError,
+} from "./tool-result.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -10,13 +17,9 @@ import {
 	formatChunksText,
 	type Chunk,
 } from "../chunker.ts";
-import { fetchTinyfish } from "../tinyfish.ts";
+import { fetchTinyfish, tinyfishAvailable } from "../tinyfish.ts";
 import { fetchFirecrawl } from "../firecrawl.ts";
-import { fetchParallel } from "../parallel.ts";
-import {
-	resolveTinyfishConfigKey,
-	resolveParallelConfigKey,
-} from "../config.ts";
+import { fetchParallel, parallelAvailable } from "../parallel.ts";
 import { DEFAULT_OS, getLatestChromeProfile, smartFetch } from "../fetch.ts";
 import {
 	aiSummaryAvailable,
@@ -37,6 +40,7 @@ import {
 	formatMultiSourceAnswer,
 	rankChunksAcrossSources,
 	truncateVisible,
+	type RankedChunk,
 } from "../multi-answer.ts";
 import {
 	extractOutline,
@@ -83,6 +87,7 @@ import {
 	type FetchError,
 	type FetchErrorCode,
 	type FetchPhase,
+	fetchErrorFromStatus,
 	fetchErrorInfoFromUnknown,
 	isFetchError,
 	suggestRetryTimeoutMs,
@@ -95,9 +100,22 @@ import {
 	safeResolveInBaseTemp,
 	summarizeResults,
 } from "./utils.ts";
+import { withCallSignal } from "../call-context.ts";
 import { stripWrapper } from "../markdown-frontmatter.ts";
 import { queryIndex } from "../webquery-index.ts";
 import { resolveCorpusDir } from "./webquery.ts";
+
+/** What a keyed provider's failure means for the page that was asked for. */
+function providerFailure(url: string, error: string, status?: number) {
+	return {
+		ok: false,
+		url,
+		error,
+		...(status === undefined
+			? {}
+			: { fetchError: fetchErrorFromStatus(status, error, url) }),
+	};
+}
 
 // ─── P1 batch defensive backstops ──────────────────────────────────
 // The per-URL handler below wraps pullPageEnhanced in a try/catch so one
@@ -1075,6 +1093,67 @@ export function buildMultiAnswerText(opts: {
 	});
 }
 
+/**
+ * The typed result. The call failed only when every page did; a batch that got
+ * some pages is a success whose failed pages carry their own error. With
+ * `passages` the page text is left out: the caller asked for the answer, and
+ * the full text is one `aio-webcontent` call away.
+ */
+function fetchOutput(
+	targets: string[],
+	results: any[],
+	extra: {
+		query?: string;
+		passages?: RankedChunk[];
+		/** The bounded text of a single page, when the caller asked for one. */
+		shaped?: string;
+		packagePath?: string;
+	} = {},
+) {
+	const take = contentBudget();
+	const pageError = (r: any): ToolError =>
+		toolErrorFrom(r.fetchError ?? new Error(r.error ?? "Fetch failed"));
+	const pages = results.map((r, i) => {
+		const url = targets[i] ?? r.url;
+		if (!r.ok) return { url, ok: false, error: pageError(r) };
+		return {
+			url,
+			ok: true,
+			finalUrl: r.url,
+			title: r.title,
+			responseId: r.responseId,
+			filePath: r.outPath,
+			...(extra.passages ? {} : take(extra.shaped ?? r.body ?? "")),
+		};
+	});
+	const { query, packagePath } = extra;
+	const passages = extra.passages?.map(
+		({ url, title, heading, text, score }) => ({
+			url,
+			title,
+			heading: heading || undefined,
+			text,
+			score,
+		}),
+	);
+	const fields = { query, passages, packagePath, pages };
+	const failures = results.filter((r) => !r.ok);
+	if (failures.length < results.length) {
+		return succeeded("aio-webfetch", fields);
+	}
+	const first = pageError(failures[0] ?? {});
+	return failed(
+		"aio-webfetch",
+		failures.length === 1
+			? first
+			: {
+					...first,
+					message: `None of the ${failures.length} pages could be fetched. First error: ${first.message}`,
+				},
+		fields,
+	);
+}
+
 export function registerWebfetchTool(pi: ExtensionAPI): void {
 	pi.registerTool({
 		...TOOL_METADATA["aio-webfetch"],
@@ -1528,13 +1607,13 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 										rawHtml: fcResult.rawHtml,
 									};
 								} else {
-									result = {
-										ok: false,
-										url: url.href,
-										error: fcResult.ok
+									result = providerFailure(
+										url.href,
+										fcResult.ok
 											? "Firecrawl returned no content"
 											: `Firecrawl scrape failed: ${fcResult.error}`,
-									};
+										fcResult.ok ? undefined : fcResult.status,
+									);
 								}
 							} else {
 								// ── TinyFish Fetch API path ────────────────────────────
@@ -1543,7 +1622,7 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 								// It handles JS rendering + anti-bot server-side and
 								// returns clean extracted content in the requested format.
 								const useTinyfish =
-									params.tinyfish === true && resolveTinyfishConfigKey();
+									params.tinyfish === true && tinyfishAvailable();
 								if (useTinyfish) {
 									const tfFormat =
 										(params.format as string) === "markdown" ||
@@ -1567,11 +1646,16 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 											rawHtml: (params.format as string) === "html" ? r.text : undefined,
 										};
 									} else {
-										const tfErr =
-											tfResult?.errors?.[0]?.error ?? "TinyFish fetch returned no results";
-										result = { ok: false, url: url.href, error: tfErr };
+										const failure = tfResult?.errors?.[0];
+										result = providerFailure(
+											url.href,
+											failure
+												? `TinyFish fetch failed: ${failure.error}`
+												: "TinyFish fetch returned no results",
+											failure?.status,
+										);
 									}
-								} else if (params.parallel === true && resolveParallelConfigKey()) {
+								} else if (params.parallel === true && parallelAvailable()) {
 									// ── Parallel Extract API path ──────────────────────
 									// When the user passes parallel: true and an API key is
 									// configured, delegate the URL to Parallel's Extract API.
@@ -1588,12 +1672,14 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 											content: r.text,
 										};
 									} else {
-										const pErr =
-											pResult?.errors?.[0]?.error ??
-											(pResult
-												? "Parallel extract returned no content"
-												: "Parallel extract failed (missing API key or error)");
-										result = { ok: false, url: url.href, error: pErr };
+										const failure = pResult?.errors?.[0];
+										result = providerFailure(
+											url.href,
+											failure
+												? `Parallel extract failed: ${failure.error}`
+												: "Parallel extract returned no content",
+											failure?.status,
+										);
 									}
 								} else {
 									try {
@@ -1992,6 +2078,7 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 								...(localKnowledge ? { localKnowledge } : {}),
 								items: details.items,
 							},
+							...fetchOutput(targets, results),
 						};
 					}
 					updateItem(0, {
@@ -2083,7 +2170,7 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 							summarized = true;
 						} else {
 							try {
-								await ensureChrome();
+								await ensureChrome(undefined, { signal: withCallSignal() });
 								summary = await summarizeUrl(r.url as string, {
 									timeoutMs: 15000,
 									context: injectSearchCtx ? searchCtx : undefined,
@@ -2208,6 +2295,26 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 									hiddenStatus: (r as any).hiddenStatus,
 									items: details.items,
 								},
+								...fetchOutput(targets, results, {
+									query: answerModeQuery,
+									passages: rankChunksAcrossSources(
+										[
+											{
+												url: r.url as string,
+												title: r.title as string | undefined,
+												content: (r as any).body ?? preview,
+											},
+										],
+										answerModeQuery!,
+										{
+											topK,
+											chunkOptions: {
+												maxTokens: params.maxTokens as number | undefined,
+												overlapTokens: params.overlapTokens as number | undefined,
+											},
+										},
+									),
+								}),
 							};
 						}
 					}
@@ -2362,6 +2469,17 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 							hiddenStatus: (r as any).hiddenStatus,
 							items: details.items,
 						},
+						// A caller that asked for less text gets that text; otherwise the
+						// whole page, however short the preview shown to the model is.
+						...fetchOutput(targets, results, {
+							shaped:
+								summarized ||
+								outlineMode ||
+								(itemFormat === "markdown" &&
+									(budgetTokens !== undefined || params.prune !== undefined))
+									? displayContent
+									: undefined,
+						}),
 					};
 				}
 
@@ -2445,6 +2563,10 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 								succeeded: details.succeeded,
 								failed: details.failed,
 							},
+							...fetchOutput(targets, results, {
+								query: multiAnswerQuery,
+								passages: ranked,
+							}),
 						};
 					}
 				}
@@ -2558,6 +2680,7 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 						failed: details.failed,
 						format: "markdown",
 					},
+					...fetchOutput(targets, results, { packagePath }),
 				};
 			} finally {
 				if (spinnerTimer) clearInterval(spinnerTimer);

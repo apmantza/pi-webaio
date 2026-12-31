@@ -2,13 +2,12 @@ import { TOOL_METADATA } from "./lazy.ts";
 import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
 import { Text } from "./tui-compat.ts";
 import { setSearchContext } from "../session-store.ts";
-import {
-	resolveTinyfishConfigKey,
-	resolveParallelConfigKey,
-} from "../config.ts";
-import { searchTinyfish } from "../tinyfish.ts";
+import { runDetached } from "../call-context.ts";
+import { failed, succeeded } from "./tool-result.ts";
+import type { ToolOutputs } from "./output-schemas.ts";
+import { searchTinyfish, tinyfishAvailable } from "../tinyfish.ts";
 import { searchFirecrawl } from "../firecrawl.ts";
-import { searchParallel } from "../parallel.ts";
+import { parallelAvailable, searchParallel } from "../parallel.ts";
 import {
 	searchWeb,
 	domainFromGoogleCite,
@@ -194,7 +193,7 @@ function runBonusSearchLane(
 				status: r?.status,
 			};
 		} catch {
-			return { source, results: [] };
+			return { source, results: [], status: "error" };
 		}
 	})();
 	void promise.then((res) => {
@@ -285,7 +284,99 @@ async function runVerticalSearchMode(
 			caveat: vertical.caveat,
 			error: vertical.error,
 		},
+		...verticalOutput(query, source, vertical),
 	};
+}
+
+type SearchRow = NonNullable<ToolOutputs["aio-websearch"]["results"]>[number];
+
+function verticalOutput(
+	query: string,
+	source: VerticalSearchSource,
+	vertical: Awaited<ReturnType<typeof runVerticalSearch>>,
+) {
+	const fields = {
+		query,
+		source,
+		coverage: vertical.coverage,
+		backend: vertical.backend,
+		caveat: vertical.caveat,
+		results: vertical.items.map(
+			(item): SearchRow => ({
+				title: item.title,
+				url: item.url,
+				snippet: item.snippet ?? "",
+				domain: hostnameOf(item.url),
+				metadata: item.meta,
+			}),
+		),
+	};
+	return vertical.ok || vertical.empty
+		? succeeded("aio-websearch", fields)
+		: failed(
+				"aio-websearch",
+				{
+					code: "search_unavailable",
+					message: vertical.error ?? `${source} search failed`,
+					retryable: true,
+				},
+				fields,
+			);
+}
+
+/**
+ * The typed result of a web search. No hits is a result when an engine said so
+ * and a failure when none could answer: a script must be able to tell them
+ * apart.
+ */
+function webOutput(
+	query: string,
+	results: SearchResult[],
+	providers: SearchProviderProgress[],
+	engineStatus: EngineStatusMap | undefined,
+) {
+	const engines: NonNullable<ToolOutputs["aio-websearch"]["engines"]> = {};
+	for (const { id, status, count, latencyMs } of providers) {
+		const entry = engineStatus?.[id as keyof EngineStatusMap];
+		// "disabled" is that map's filler for a lane it was not told about.
+		const precise = entry?.status === "disabled" ? undefined : entry;
+		engines[id] = {
+			status:
+				status === "skipped" || status === "timeout" || !precise
+					? status
+					: precise.status,
+			count: precise?.count || count,
+			latencyMs: precise?.latencyMs || latencyMs,
+		};
+	}
+	const fields = {
+		query,
+		engines,
+		results: results.map(
+			(r): SearchRow => ({
+				title: r.title,
+				url: r.url,
+				snippet: r.snippet ?? "",
+				domain: r.domain ?? hostnameOf(r.url),
+				sourceType: r.sourceType,
+				sources: r.sources,
+			}),
+		),
+	};
+	const answered = Object.values(engines).some(
+		({ status }) => status === "ok" || status === "empty",
+	);
+	return results.length > 0 || answered
+		? succeeded("aio-websearch", fields)
+		: failed(
+				"aio-websearch",
+				{
+					code: "search_unavailable",
+					message: "No search engine could answer.",
+					retryable: true,
+				},
+				fields,
+			);
 }
 
 /** Best-effort hostname for TUI rows; "" when the URL does not parse. */
@@ -432,9 +523,9 @@ export function registerWebsearchTool(
 			else
 				redditStatus = "unavailable (provider cooled down after recent failures)";
 			const engineNames = ["DDG", "Brave", "Yahoo", "Bing"];
-			if (resolveTinyfishConfigKey()) engineNames.push("TinyFish");
+			if (tinyfishAvailable()) engineNames.push("TinyFish");
 			engineNames.push("FireCrawl");
-			if (resolveParallelConfigKey()) engineNames.push("Parallel");
+			if (parallelAvailable()) engineNames.push("Parallel");
 			if (useGoogle) engineNames.push("Google");
 			if (redditEnabled) engineNames.push("Reddit");
 
@@ -462,8 +553,8 @@ export function registerWebsearchTool(
 				{
 					id: "tinyfish",
 					label: "TinyFish",
-					status: resolveTinyfishConfigKey() ? "running" : "skipped",
-					detail: resolveTinyfishConfigKey() ? undefined : "no API key",
+					status: tinyfishAvailable() ? "running" : "skipped",
+					detail: tinyfishAvailable() ? undefined : "no API key",
 				},
 				{
 					id: "firecrawl",
@@ -473,8 +564,8 @@ export function registerWebsearchTool(
 				{
 					id: "parallel",
 					label: "Parallel",
-					status: resolveParallelConfigKey() ? "running" : "skipped",
-					detail: resolveParallelConfigKey() ? undefined : "no API key",
+					status: parallelAvailable() ? "running" : "skipped",
+					detail: parallelAvailable() ? undefined : "no API key",
 				},
 			];
 			const renderDetails = {
@@ -849,7 +940,7 @@ export function registerWebsearchTool(
 					});
 
 			// TinyFish search API (HTTP, no browser needed)
-			const tinyfishEnabled = resolveTinyfishConfigKey() !== null;
+			const tinyfishEnabled = tinyfishAvailable();
 			const tinyfishPromise = tinyfishEnabled
 				? runBonusSearchLane(
 						"tinyfish",
@@ -863,7 +954,7 @@ export function registerWebsearchTool(
 
 			// Parallel search API (requires PARALLEL_API_KEY; objective + keyword
 			// queries → LLM-optimized excerpts)
-			const parallelEnabled = resolveParallelConfigKey() !== null;
+			const parallelEnabled = parallelAvailable();
 			const parallelPromise = parallelEnabled
 				? runBonusSearchLane(
 						"parallel",
@@ -953,19 +1044,19 @@ export function registerWebsearchTool(
 				  }
 				| undefined;
 			const googleResult = result.google as
-				| { results: SearchResult[] }
+				| BonusLaneOutcome
 				| undefined;
 			const redditResult = result.reddit as
 				| { results: SearchResult[]; latencyMs: number }
 				| undefined;
 			const tinyfishResult = result.tinyfish as
-				| { results: SearchResult[] }
+				| BonusLaneOutcome
 				| undefined;
 			const firecrawlResult = result.firecrawl as
 				| BonusLaneOutcome
 				| undefined;
 			const parallelResult = result.parallel as
-				| { results: SearchResult[] }
+				| BonusLaneOutcome
 				| undefined;
 			if (httpResult) {
 				httpResults = httpResult.results;
@@ -1069,10 +1160,12 @@ export function registerWebsearchTool(
 					...engineStatus,
 					tinyfish: {
 						count: tinyfishResults.length,
-						status: bonusEngineStatus(
-							tinyfishResults.length,
-							tinyfishResult !== undefined,
-						),
+						status:
+							tinyfishResult?.status ??
+							bonusEngineStatus(
+								tinyfishResults.length,
+								tinyfishResult !== undefined,
+							),
 						latencyMs: 0,
 					},
 				};
@@ -1084,10 +1177,12 @@ export function registerWebsearchTool(
 					...engineStatus,
 					parallel: {
 						count: parallelResults.length,
-						status: bonusEngineStatus(
-							parallelResults.length,
-							parallelResult !== undefined,
-						),
+						status:
+							parallelResult?.status ??
+							bonusEngineStatus(
+								parallelResults.length,
+								parallelResult !== undefined,
+							),
 						latencyMs: 0,
 					},
 				};
@@ -1146,6 +1241,7 @@ export function registerWebsearchTool(
 						},
 					],
 					details: resultDetails,
+					...webOutput(query, [], liveProviders, engineStatus),
 				};
 			}
 
@@ -1187,7 +1283,8 @@ export function registerWebsearchTool(
 				// triggerPrefetch returns a Promise that resolves when all prefetches
 				// finish, but we intentionally do NOT await it. Failures are swallowed
 				// inside the module. setImmediate inside triggerPrefetch is unref'd.
-				void triggerPrefetch(prefetchUrls, prefetchCount);
+				// It outlives this call, so cancelling the call must not stop it.
+				void runDetached(() => triggerPrefetch(prefetchUrls, prefetchCount));
 			}
 
 			const prefetchNote =
@@ -1234,6 +1331,7 @@ export function registerWebsearchTool(
 					goggles: goggles?.name,
 					compact,
 				},
+				...webOutput(query, limited, liveProviders, engineStatus),
 			};
 		},
 		renderCall(args, theme: Theme) {

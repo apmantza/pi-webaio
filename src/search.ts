@@ -3,7 +3,14 @@
 // with engine health tracking, caching, dedup and cross-engine scoring.
 
 import { parseHTML } from "linkedom";
+import {
+	callAborted,
+	currentContext,
+	raceAbort,
+	throwIfAborted,
+} from "./call-context.ts";
 import { resolveBraveConfigKey } from "./config.ts";
+import { providerFetch } from "./provider-transport.ts";
 import { smartFetch } from "./fetch.ts";
 import { storeSearchResults, getCachedSearch } from "./session-store.ts";
 import {
@@ -15,6 +22,7 @@ import type {
 	SearchResult,
 	EngineHealthRecord,
 	EngineSource,
+	FetchOpts,
 	SourceType,
 } from "./types.ts";
 import { computeGogglesBonus, type GogglesProfile } from "./goggles.ts";
@@ -68,6 +76,8 @@ function recordEngineSuccess(engine: string, latencyMs: number): void {
 }
 
 function recordEngineFailure(engine: string, reason: string): void {
+	// A cancelled call says nothing about whether the other side works.
+	if (callAborted()) return;
 	const record = getOrCreateEngineHealth(engine);
 	record.failures += 1;
 	record.consecutiveFailures += 1;
@@ -107,6 +117,8 @@ function recordProviderCooldown(
 	reason: string,
 	ttlMs: number,
 ): void {
+	// A cancelled call says nothing about whether the other side works.
+	if (callAborted()) return;
 	const record = getOrCreateEngineHealth(provider);
 	record.failures += 1;
 	record.consecutiveFailures += 1;
@@ -482,14 +494,27 @@ export function parseBraveApiResults(json: string): SearchResult[] {
 		.filter((r) => r.title && r.url);
 }
 
+/** Brave's API through the host's transport, in the shape searchWeb reads. */
+async function fetchBraveThroughHost(
+	url: string,
+	options: FetchOpts,
+): Promise<{ status: number; text: string }> {
+	const res = await providerFetch("brave", url, {
+		headers: { Accept: options.headers?.Accept ?? "application/json" },
+	});
+	return { status: res.status, text: await res.text() };
+}
+
 /**
  * The Brave engine: the Search API when a key is configured, otherwise the
  * public results page. A failing API call is reported, not retried as a scrape,
  * so a bad key or used-up credit stays visible.
  */
 function braveEngine(encodedQuery: string) {
-	const apiKey = resolveBraveConfigKey();
-	if (!apiKey) {
+	const { providers } = currentContext();
+	const hostKeyed = providers?.has("brave") === true;
+	const apiKey = providers ? null : resolveBraveConfigKey();
+	if (!hostKeyed && !apiKey) {
 		return {
 			id: "brave" as const,
 			url: `https://search.brave.com/search?q=${encodedQuery}`,
@@ -499,8 +524,12 @@ function braveEngine(encodedQuery: string) {
 	return {
 		id: "brave" as const,
 		url: `https://api.search.brave.com/res/v1/web/search?q=${encodedQuery}&count=20&result_filter=web&text_decorations=false`,
-		headers: { Accept: "application/json", "X-Subscription-Token": apiKey },
+		headers: {
+			Accept: "application/json",
+			...(apiKey ? { "X-Subscription-Token": apiKey } : {}),
+		},
 		parser: parseBraveApiResults,
+		...(hostKeyed ? { fetch: fetchBraveThroughHost } : {}),
 	};
 }
 
@@ -1332,6 +1361,8 @@ export async function searchWeb(
 		url: string;
 		headers?: Record<string, string>;
 		parser: (body: string) => SearchResult[];
+		/** Replaces the search fetcher when the host holds this engine's key. */
+		fetch?: typeof fetchBraveThroughHost;
 	}> = [
 		{
 			id: "ddg" as const,
@@ -1379,7 +1410,7 @@ export async function searchWeb(
 			deadlineHandle = setTimeout(() => resolve(true), deadlineMs);
 			deadlineHandle.unref?.();
 		});
-		const attempt = fetchFn(engine.url, {
+		const attempt = (engine.fetch ?? fetchFn)(engine.url, {
 			headers: { ...commonHeaders, ...engine.headers },
 			// Search probes favor freshness and bounded orchestration over transport
 			// persistence: a 429/5xx should surface as that engine's status within the
@@ -1442,7 +1473,8 @@ export async function searchWeb(
 		});
 	});
 
-	const settled = await Promise.all(promises);
+	const settled = await raceAbort(Promise.all(promises));
+	throwIfAborted();
 
 	const counts: Record<string, number> = {
 		ddg: 0,

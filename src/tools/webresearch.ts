@@ -1,3 +1,5 @@
+import { throwIfAborted } from "../call-context.ts";
+import { failed, succeeded } from "./tool-result.ts";
 import { TOOL_METADATA } from "./lazy.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
@@ -58,6 +60,67 @@ export function resolveOutDir(
 	return resolve(process.cwd(), ".pi", "webaio-research", defaultName);
 }
 
+/**
+ * The typed result. Finding nothing because no engine answered, and finding
+ * sources of which none could be read, are failures; an answered search with
+ * no hits is a result.
+ */
+function researchOutput(run: {
+	query: string;
+	bundleDir?: string;
+	searchAnswered: boolean;
+	ranked: RankedSource[];
+	fetched: FetchedSourceRecord[];
+	evidence: EvidenceEntry[];
+}) {
+	const { query, bundleDir, ranked, fetched, evidence } = run;
+	const fields = {
+		query,
+		bundleDir,
+		sources: fetched.map((f) => ({
+			id: f.id,
+			url: f.url,
+			status: f.reachability,
+			title: f.title,
+			primary: f.primary,
+			file: f.file,
+			error: f.errorMessage,
+		})),
+		evidence: evidence
+			.map(({ sourceId, url, quote, score, heading }) => ({
+				sourceId,
+				url,
+				text: quote,
+				score,
+				heading,
+			}))
+			.sort((a, b) => b.score - a.score),
+	};
+	if (ranked.length === 0 && !run.searchAnswered) {
+		return failed(
+			"aio-webresearch",
+			{
+				code: "search_unavailable",
+				message: "No search engine could answer.",
+				retryable: true,
+			},
+			fields,
+		);
+	}
+	if (fetched.length > 0 && !fetched.some((f) => f.ok)) {
+		return failed(
+			"aio-webresearch",
+			{
+				code: "no_sources",
+				message: `None of the ${fetched.length} sources could be read.`,
+				retryable: true,
+			},
+			fields,
+		);
+	}
+	return succeeded("aio-webresearch", fields);
+}
+
 export function registerWebresearchTool(pi: ExtensionAPI): void {
 	pi.registerTool({
 		...TOOL_METADATA["aio-webresearch"],
@@ -88,12 +151,17 @@ export function registerWebresearchTool(pi: ExtensionAPI): void {
 			});
 
 			// ── 1. Fan out search ────────────────────────────────────────────
+			let searchAnswered = false;
 			const perQuery: QueryResults[] = await Promise.all(
 				allQueries.map(async (q) => {
 					try {
 						const r = await searchWeb(q, goggles);
+						searchAnswered ||= Object.values(r.engineStatus).some(
+							({ status }) => status === "ok" || status === "empty",
+						);
 						return { query: q, results: r.results };
 					} catch {
+						throwIfAborted();
 						return { query: q, results: [] };
 					}
 				}),
@@ -153,6 +221,7 @@ export function registerWebresearchTool(pi: ExtensionAPI): void {
 							}
 						}
 					} catch (err) {
+						throwIfAborted();
 						const errorMessage =
 							err instanceof Error ? err.message : String(err);
 						const deadRecord: FetchedSourceRecord = {
@@ -215,12 +284,14 @@ export function registerWebresearchTool(pi: ExtensionAPI): void {
 							}) + (result.content ?? "");
 						await writeFile(join(sourcesDir, fileName), md, "utf8");
 						record.file = `sources/${fileName}`;
-						(record as any)._content = result.content ?? "";
 					}
+					if (result.ok) (record as any)._content = result.content ?? "";
 
 					return record;
 				},
 			);
+
+			throwIfAborted();
 
 			// ── 4. BM25-index the fetched sources (aio-webquery compatible) ──
 			let indexBuilt = false;
@@ -352,6 +423,14 @@ export function registerWebresearchTool(pi: ExtensionAPI): void {
 					stance,
 					goggles: goggles?.name,
 				},
+				...researchOutput({
+					query,
+					bundleDir: shouldWrite ? bundleDir : undefined,
+					searchAnswered,
+					ranked,
+					fetched,
+					evidence,
+				}),
 			};
 		},
 	});

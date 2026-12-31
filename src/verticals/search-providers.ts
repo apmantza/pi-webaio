@@ -57,6 +57,8 @@ export interface VerticalSearchItem {
 export interface VerticalSearchResult {
 	source: VerticalSearchSource;
 	ok: boolean;
+	/** The platform answered, and had nothing. Absent when it could not answer. */
+	empty?: boolean;
 	items: VerticalSearchItem[];
 	coverage: VerticalSearchCoverage;
 	/** Which upstream answered — e.g. `github-rest`, `web-index`, `reddit-cdp`. */
@@ -194,6 +196,7 @@ export async function searchGitHub(
 			return {
 				...base,
 				ok: items.length > 0,
+				empty: items.length === 0,
 				items,
 				caveat: coverageLine(items.length, res.total_count),
 				error: items.length > 0 ? undefined : "no code results",
@@ -222,6 +225,7 @@ export async function searchGitHub(
 			return {
 				...base,
 				ok: items.length > 0,
+				empty: items.length === 0,
 				items,
 				caveat: coverageLine(items.length, res.total_count),
 				error: items.length > 0 ? undefined : "no issue or pull-request results",
@@ -247,6 +251,7 @@ export async function searchGitHub(
 		return {
 			...base,
 			ok: items.length > 0,
+			empty: items.length === 0,
 			items,
 			caveat: coverageLine(items.length, res.total_count),
 			error: items.length > 0 ? undefined : "no repository results",
@@ -344,9 +349,14 @@ export async function searchX(
 					engines: result.sources?.join(", "),
 				},
 			}));
+		// An empty list also comes back when every engine is down.
+		const answered = Object.values(res.engineStatus ?? {}).some(
+			({ status }) => status === "ok" || status === "empty",
+		);
 		return {
 			...base,
 			ok: items.length > 0,
+			empty: items.length === 0 && answered,
 			items,
 			error:
 				items.length > 0
@@ -500,6 +510,7 @@ export async function searchRedditArctic(
 		return {
 			...base,
 			ok: items.length > 0,
+			empty: items.length === 0,
 			items,
 			error:
 				items.length > 0
@@ -566,6 +577,7 @@ export async function searchRedditSource(
 		return {
 			...base,
 			ok: false,
+			empty: archived.empty,
 			items: [],
 			error: `${cdpError}; Arctic Shift archive fallback also failed: ${archived.error ?? "unknown error"}`,
 		};
@@ -600,6 +612,7 @@ export async function searchRedditSource(
 		return {
 			...base,
 			ok: items.length > 0,
+			empty: items.length === 0,
 			items,
 			error: items.length > 0 ? undefined : "no Reddit results",
 		};
@@ -870,6 +883,7 @@ export async function searchGrepApp(
 		return {
 			...base,
 			ok: false,
+			empty: !lastError,
 			items: [],
 			...(lastError ? { error: lastError } : { error: "no code results" }),
 		};

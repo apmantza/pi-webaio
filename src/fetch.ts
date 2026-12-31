@@ -2,6 +2,13 @@
 // Extracted from index.ts. Rate-limited fetching with retries,
 // bot protection fallback, JS rendering fallback, and SSRF checks.
 
+import {
+	abortableDelay,
+	callAborted,
+	raceAbort,
+	throwIfAborted,
+	withCallSignal,
+} from "./call-context.ts";
 import { fetch as wreqFetch, getProfiles as wreqGetProfiles } from "wreq-js";
 import type { BrowserProfile, EmulationOS } from "wreq-js";
 import { isIP } from "node:net";
@@ -462,6 +469,20 @@ function installSsrfRedirectGuard(page: any): void {
 	}
 }
 
+/**
+ * Close a page or browser as soon as the current call is cancelled, so its
+ * pending navigation rejects at once. Returns the function that stops watching.
+ */
+function closeOnAbort(target: { close: () => Promise<unknown> }): () => void {
+	const signal = withCallSignal();
+	const close = () => {
+		target.close().catch(() => {});
+	};
+	if (signal?.aborted) close();
+	else signal?.addEventListener("abort", close, { once: true });
+	return () => signal?.removeEventListener("abort", close);
+}
+
 export async function fetchWithPlaywright(
 	url: string,
 	pool?: FetchOpts["browserPool"],
@@ -514,14 +535,17 @@ export async function fetchWithPlaywright(
 		return timeouts;
 	};
 	const pinnedLaunchArgs = buildHostResolverRules(pinnedHost, ssrf.pinnedIps);
+	throwIfAborted();
 	if (pool) {
 		// (redirect guard installed per-page below, after acquirePage)
 		let pooled: Awaited<
 			ReturnType<NonNullable<FetchOpts["browserPool"]>["acquirePage"]>
 		> | null = null;
+		let stopWatching: (() => void) | undefined;
 
 		try {
 			pooled = await pool.acquirePage();
+			stopWatching = closeOnAbort(pooled.page);
 			installSsrfRedirectGuard(pooled.page);
 			await applyStealth(pooled.page);
 			const navTimeouts = requireTime();
@@ -543,8 +567,10 @@ export async function fetchWithPlaywright(
 		} catch {
 			/* fall through to per-request browser below */
 		} finally {
+			stopWatching?.();
 			pooled?.release();
 		}
+		throwIfAborted();
 	}
 
 	// Do not start a second browser after the pooled attempt has consumed the
@@ -556,6 +582,8 @@ export async function fetchWithPlaywright(
 		const { chromium } = await import("playwright");
 		for (const opts of [{ channel: "chrome" as const }, {}]) {
 			let browser: any = null;
+			let stopWatching: (() => void) | undefined;
+			if (callAborted()) break;
 			try {
 				requireTime();
 				browser = await chromium.launch({
@@ -566,6 +594,7 @@ export async function fetchWithPlaywright(
 					// pool and cannot take per-page args.
 					...(pinnedLaunchArgs.length ? { args: pinnedLaunchArgs } : {}),
 				});
+				stopWatching = closeOnAbort(browser);
 				const page = await browser.newPage();
 				installSsrfRedirectGuard(page);
 				await applyStealth(page);
@@ -588,6 +617,7 @@ export async function fetchWithPlaywright(
 			} catch {
 				/* try next launch option */
 			} finally {
+				stopWatching?.();
 				await browser?.close().catch(() => {});
 			}
 		}
@@ -602,6 +632,7 @@ export async function fetchWithPlaywright(
 			_pwWarned = true;
 		}
 	}
+	throwIfAborted();
 	return null;
 }
 
@@ -763,7 +794,7 @@ async function readChunkWithDeadline(
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		return await Promise.race([
-			reader.read(),
+			raceAbort(reader.read()),
 			new Promise((_, reject) => {
 				timer = setTimeout(() => {
 					safeCancel(reader);
@@ -776,6 +807,9 @@ async function readChunkWithDeadline(
 				}, remaining);
 			}),
 		]);
+	} catch (err) {
+		if (callAborted()) safeCancel(reader);
+		throw err;
 	} finally {
 		if (timer) clearTimeout(timer);
 	}
@@ -883,7 +917,9 @@ async function fetchWithRetry(
 	let lastError: Error | null = null;
 	const maxRetries = Math.max(0, Math.floor(options.maxRetries ?? MAX_RETRIES));
 
+	const signal = withCallSignal();
 	for (let attempt = 0; attempt <= maxRetries; attempt++) {
+		throwIfAborted();
 		try {
 			const fetchFn = options.wreqSession
 				? (u: string, init: any) => options.wreqSession.fetch(u, init)
@@ -898,6 +934,7 @@ async function fetchWithRetry(
 				os: (options.os ?? DEFAULT_OS) as EmulationOS,
 				timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 				...(options.proxy ? { proxy: options.proxy } : {}),
+				...(signal ? { signal } : {}),
 			});
 
 			if (!res) {
@@ -918,14 +955,15 @@ async function fetchWithRetry(
 			}
 
 			lastError = new Error(`HTTP ${res.status}`);
-			await sleep(jitteredDelay(RETRY_INITIAL_DELAY_MS, attempt));
+			await abortableDelay(jitteredDelay(RETRY_INITIAL_DELAY_MS, attempt));
 		} catch (err) {
+			throwIfAborted();
 			lastError = err instanceof Error ? err : new Error(String(err));
 			if (!isRetryableNetworkError(err)) {
 				throw err; // Non-retryable: fail fast
 			}
 			if (attempt < maxRetries) {
-				await sleep(jitteredDelay(RETRY_INITIAL_DELAY_MS, attempt));
+				await abortableDelay(jitteredDelay(RETRY_INITIAL_DELAY_MS, attempt));
 			}
 		}
 	}
@@ -1310,7 +1348,9 @@ export async function smartFetch(
 			...buildHeaders(undefined, options.os),
 			...options.headers,
 		};
+		const signal = withCallSignal();
 		for (const fb of fallbackBrowsers) {
+			throwIfAborted();
 			const fetchFn = options.wreqSession
 				? (u: string, init: any) => options.wreqSession.fetch(u, init)
 				: wreqFetch;
@@ -1323,6 +1363,7 @@ export async function smartFetch(
 					os: (options.os ?? DEFAULT_OS) as EmulationOS,
 					timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 					...(options.proxy ? { proxy: options.proxy } : {}),
+					...(signal ? { signal } : {}),
 				});
 			} catch (err) {
 				// Network-level failure (timeout, reset, …) — record and try next.
@@ -1505,8 +1546,4 @@ function jitteredDelay(baseMs: number, attempt: number): number {
 		50,
 		Math.round(delay + (Math.random() * variance * 2 - variance)),
 	);
-}
-
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
 }

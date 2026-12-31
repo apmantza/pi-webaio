@@ -165,6 +165,7 @@ whose destination policy you trust. Successful results report
 - [Tools reference](docs/tools.md) — tool names, parameters, and defaults
 - [Architecture](docs/architecture.md) — build, TUI rendering, FetchError system,
   CI, and security notes
+- [SDK](docs/sdk.md) — call the tools from code: typed results, cancelling, your own keys and limits.
 - [MCP server](docs/mcp.md) — use the tools from Claude Code, Claude Desktop,
   and other MCP clients without pi (`npx -y -p pi-webaio pi-webaio-mcp`)
 

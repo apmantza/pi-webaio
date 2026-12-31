@@ -6,6 +6,11 @@
  * as child processes.
  */
 
+import {
+	chromeAllowed,
+	requireChromeAllowed,
+	withCallSignal,
+} from "./call-context.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -2361,11 +2366,14 @@ export async function ensureChrome(
 	headless?: boolean,
 	options: { signal?: AbortSignal; deadlineAt?: number } = {},
 ): Promise<ChromeStatus> {
+	requireChromeAllowed();
 	const useHeadless = shouldUseHeadless(headless);
 	if (chromeLaunchPromise)
 		return awaitWithinBudget(chromeLaunchPromise, options);
 
-	chromeLaunchPromise = (async () => {
+	// Every waiter shares this launch, so it keeps its own time limit and no
+	// caller's: one that gives up must not take Chrome from the others.
+	const launch = (async () => {
 		const launchBin = resolvePath("bin", "launch.mjs");
 		if (!existsSync(launchBin)) {
 			throw new Error(
@@ -2385,8 +2393,6 @@ export async function ensureChrome(
 		const result = await runNodeChild([launchBin], {
 			env: env as Record<string, string>,
 			timeoutMs: 30000,
-			deadlineAt: options.deadlineAt,
-			signal: options.signal,
 			timeoutMessage: "Chrome launch timed out after 30s",
 		});
 
@@ -2401,11 +2407,12 @@ export async function ensureChrome(
 		);
 	})();
 
-	try {
-		return await awaitWithinBudget(chromeLaunchPromise, options);
-	} finally {
+	chromeLaunchPromise = launch;
+	const done = () => {
 		chromeLaunchPromise = null;
-	}
+	};
+	launch.then(done, done);
+	return awaitWithinBudget(launch, options);
 }
 
 /**
@@ -3300,6 +3307,7 @@ export async function summarizeUrl(
 			GREEDY_SEARCH_HEADLESS: useHeadless ? "1" : "0",
 		} as Record<string, string>,
 		timeoutMs,
+		signal: withCallSignal(),
 		timeoutMessage: `Summarization timed out after ${timeoutMs / 1000}s`,
 	});
 
@@ -3336,7 +3344,10 @@ export async function summarizeUrl(
  * `rootDir` is injectable for tests.
  */
 export function aiSummaryAvailable(rootDir = PACKAGE_ROOT): boolean {
-	return existsSync(join(rootDir, "extractors", "google-ai.mjs"));
+	return (
+		chromeAllowed() &&
+		existsSync(join(rootDir, "extractors", "google-ai.mjs"))
+	);
 }
 
 /**
@@ -3350,6 +3361,7 @@ export function aiSummaryAvailable(rootDir = PACKAGE_ROOT): boolean {
  * `rootDir` is injectable for tests (defaults to the package root).
  */
 export function cdpAvailable(rootDir = PACKAGE_ROOT): boolean {
+	if (!chromeAllowed()) return false;
 	const rp = (...segments: string[]): string => join(rootDir, ...segments);
 	const legacyPresent =
 		existsSync(rp("bin", "cdp.mjs")) &&

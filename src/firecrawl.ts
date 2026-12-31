@@ -18,7 +18,7 @@
  */
 
 import { debug } from "./debug.ts";
-import { resolveFirecrawlConfigKey } from "./config.ts";
+import { providerFetch } from "./provider-transport.ts";
 import { stripWww } from "./domain.ts";
 import type { EngineStatus } from "./search.ts";
 
@@ -97,21 +97,6 @@ async function describeHttpFailure(res: Response): Promise<string> {
 		: `HTTP ${res.status}`;
 }
 
-// ─── API key resolution ────────────────────────────────────────────
-
-function resolveApiKey(): string | null {
-	return resolveFirecrawlConfigKey();
-}
-
-function buildHeaders(): Record<string, string> {
-	const headers: Record<string, string> = { "Content-Type": "application/json" };
-	const apiKey = resolveApiKey();
-	if (apiKey) {
-		headers["Authorization"] = `Bearer ${apiKey}`;
-	}
-	return headers;
-}
-
 // ─── Search API ─────────────────────────────────────────────────────
 
 export interface FirecrawlSearchResult {
@@ -148,9 +133,9 @@ export async function searchFirecrawl(
 
 	const start = Date.now();
 	try {
-		const res = await fetch("https://api.firecrawl.dev/v2/search", {
+		const res = await providerFetch("firecrawl", "https://api.firecrawl.dev/v2/search", {
 			method: "POST",
-			headers: buildHeaders(),
+			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
 				query,
 				limit: options.maxResults ?? 10,
@@ -222,7 +207,7 @@ export interface FirecrawlScrapeResult {
 /** A scrape either yields the page or says why it did not. */
 export type FirecrawlScrapeOutcome =
 	| ({ ok: true } & FirecrawlScrapeResult)
-	| { ok: false; error: string };
+	| { ok: false; error: string; status?: number };
 
 /** v2 metadata fields may repeat, in which case they arrive as an array. */
 type MetadataText = string | string[] | null;
@@ -246,13 +231,13 @@ export async function fetchFirecrawl(
 	// Skip if rate-limited
 	if (isFirecrawlRateLimited()) {
 		debug("firecrawl", "scrape skipped: rate-limited cooldown");
-		return { ok: false, error: "rate-limited (cooling down)" };
+		return { ok: false, error: "rate-limited (cooling down)", status: 429 };
 	}
 
 	try {
-		const res = await fetch("https://api.firecrawl.dev/v2/scrape", {
+		const res = await providerFetch("firecrawl", "https://api.firecrawl.dev/v2/scrape", {
 			method: "POST",
-			headers: buildHeaders(),
+			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
 				url,
 				formats: options.formats ?? ["markdown"],
@@ -262,13 +247,13 @@ export async function fetchFirecrawl(
 		// Handle 429 rate-limit
 		if (res.status === 429) {
 			await handleRateLimitResponse(res);
-			return { ok: false, error: "rate-limited (HTTP 429)" };
+			return { ok: false, error: "rate-limited (HTTP 429)", status: 429 };
 		}
 
 		if (!res.ok) {
 			const error = await describeHttpFailure(res);
 			debug("firecrawl", `scrape ${error}`);
-			return { ok: false, error };
+			return { ok: false, error, status: res.status };
 		}
 
 		const body = (await res.json()) as {

@@ -17,6 +17,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BASE_TEMP } from "./session-store.ts";
+import { callAborted } from "./call-context.ts";
 import { debug } from "./debug.ts";
 
 // ─── Constants ─────────────────────────────────────────────────────
@@ -211,6 +212,8 @@ export function recordDomainFailure(
 	domain: string,
 	strategy: FetchStrategy,
 ): void {
+	// A cancelled call says nothing about whether the other side works.
+	if (callAborted()) return;
 	const existing = domainMemory.get(domain);
 
 	if (existing) {
@@ -275,6 +278,8 @@ export function recordEngineSearchSuccess(
 }
 
 export function recordEngineSearchFailure(engine: string): void {
+	// A cancelled call says nothing about whether the other side works.
+	if (callAborted()) return;
 	const entry = getOrCreateEngineEntry(engine);
 	entry.failures += 1;
 	entry.updatedAt = Date.now();

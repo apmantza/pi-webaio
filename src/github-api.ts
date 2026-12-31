@@ -10,6 +10,12 @@
  * Never throws on missing auth. Degrades gracefully to unauthenticated access.
  */
 
+import {
+	abortableDelay,
+	githubLoginAllowed,
+	throwIfAborted,
+	withCallSignal,
+} from "./call-context.ts";
 import { spawn, spawnSync } from "node:child_process";
 import {
 	DEFAULT_TIMEOUT_MS,
@@ -36,6 +42,7 @@ function resolveGhBinary(): string | null {
 }
 
 async function getToken(): Promise<string | undefined> {
+	if (!githubLoginAllowed()) return undefined;
 	if (_cachedToken !== undefined) return _cachedToken ?? undefined;
 
 	// 1. Env var (CI standard)
@@ -106,7 +113,7 @@ export async function ghFetch<T = unknown>(path: string): Promise<T> {
 			const res = await fetch(url, {
 				headers,
 				redirect: "follow",
-				signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+				signal: withCallSignal(AbortSignal.timeout(DEFAULT_TIMEOUT_MS)),
 			});
 
 			if (res.ok) {
@@ -124,7 +131,7 @@ export async function ghFetch<T = unknown>(path: string): Promise<T> {
 					? Number.parseInt(retryAfter, 10) * 1000
 					: API_RETRY_INITIAL_MS * 2 ** attempt;
 				if (attempt < MAX_API_RETRIES) {
-					await new Promise((r) => setTimeout(r, delayMs));
+					await abortableDelay(delayMs);
 					continue;
 				}
 			}
@@ -135,7 +142,7 @@ export async function ghFetch<T = unknown>(path: string): Promise<T> {
 				// Drain body before retry to free connection (capped read —
 				// a hung/huge error body must not block forever)
 				await readResponseTextWithProgress(res).catch(() => {});
-				await new Promise((r) => setTimeout(r, delayMs));
+				await abortableDelay(delayMs);
 				continue;
 			}
 
@@ -145,10 +152,11 @@ export async function ghFetch<T = unknown>(path: string): Promise<T> {
 				.catch(() => "");
 			throw new Error(`GitHub API ${res.status}: ${text.slice(0, 500)}`);
 		} catch (err: unknown) {
+			throwIfAborted();
 			// Network errors (fetch failed, ECONNRESET, etc.) are retryable
 			if (attempt < MAX_API_RETRIES && isRetryableNetworkError(err)) {
 				const delayMs = API_RETRY_INITIAL_MS * 2 ** attempt;
-				await new Promise((r) => setTimeout(r, delayMs));
+				await abortableDelay(delayMs);
 				continue;
 			}
 			throw err;
@@ -173,6 +181,7 @@ export { getToken as getGithubToken };
  * Default: ON if gh is on PATH (most devs have it).
  */
 function ghFallbackEnabled(): boolean {
+	if (!githubLoginAllowed()) return false;
 	if (process.env.PI_WEBAIO_GH_FALLBACK === "0") return false;
 	return resolveGhBinary() !== null;
 }
@@ -194,6 +203,7 @@ function execGh(
 		const proc = spawn(ghPath, args, {
 			stdio: ["pipe", "pipe", "pipe"],
 			env: process.env,
+			signal: withCallSignal(),
 		});
 		let stdout = "";
 		let stderr = "";

@@ -11,6 +11,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { redactSecrets } from "../redact.ts";
+import { OUTPUT_SCHEMAS, type ToolName } from "./output-schemas.ts";
 
 type JsonSchema = Record<string, unknown>;
 type ToolArgs = Record<string, unknown>;
@@ -42,7 +43,7 @@ type ToolModule = {
 export type Ready = () => Promise<void>;
 
 type LazyTool = {
-	name: string;
+	name: ToolName;
 	label: string;
 	description: string;
 	promptSnippet: string;
@@ -483,7 +484,9 @@ export const lazyTools: LazyTool[] = [
 /** Shared metadata used by both the lazy pi wrappers and real registrations. */
 export const TOOL_METADATA: Record<
 	string,
-	Omit<LazyTool, "load" | "needsUserExtractors" | "needsCache">
+	Omit<LazyTool, "load" | "needsUserExtractors" | "needsCache"> & {
+		outputSchema: JsonSchema;
+	}
 > = Object.fromEntries(
 	lazyTools.map(
 		({
@@ -491,7 +494,10 @@ export const TOOL_METADATA: Record<
 			needsUserExtractors: _needsUserExtractors,
 			needsCache: _needsCache,
 			...metadata
-		}) => [metadata.name, metadata],
+		}) => [
+			metadata.name,
+			{ ...metadata, outputSchema: OUTPUT_SCHEMAS[metadata.name] },
+		],
 	),
 );
 
@@ -593,7 +599,12 @@ export async function loadRegisteredTool(
 	// registerWeb*Tool; it records the complete tool config and never calls pi.
 	module.register(capture as unknown as ExtensionAPI);
 	if (!captured) throw new Error("aio tool registration did not produce a tool");
-	return captured;
+	// Imported here, like the tool itself, to keep pi's startup light.
+	const { runToolCall } = await import("./tool-result.ts");
+	const tool = captured;
+	// Bound: a tool's execute may use its own `this`.
+	const execute = tool.execute.bind(tool);
+	return { ...tool, execute: runToolCall(tool.name, execute) };
 }
 
 function registerLazyTool(

@@ -13,24 +13,15 @@
  */
 
 import { debug } from "./debug.ts";
-import { resolveTinyfishConfigKey } from "./config.ts";
+import { providerAvailable, providerFetch } from "./provider-transport.ts";
 import { stripWww } from "./domain.ts";
+import type { EngineStatus } from "./search.ts";
 
 // ─── API key resolution ────────────────────────────────────────────
 
-/**
- * Resolve the TinyFish API key, checked in order:
- *   1. Explicit `apiKey` parameter
- *   2. `~/.piwebaio/config` file (JSON, key: `tinyfish.apiKey`)
- *   3. `TINYFISH_API_KEY` environment variable
- */
-export function resolveTinyfishApiKey(override?: string): string | null {
-  return override ?? resolveTinyfishConfigKey();
-}
-
 /** True when a TinyFish API key is available. */
 export function tinyfishAvailable(apiKey?: string): boolean {
-  return resolveTinyfishApiKey(apiKey) !== null;
+  return providerAvailable("tinyfish", apiKey);
 }
 
 // ─── Search API ─────────────────────────────────────────────────────
@@ -63,9 +54,13 @@ interface TinyfishSearchResponseBody {
 export async function searchTinyfish(
   query: string,
   options: { maxResults?: number; apiKey?: string } = {},
-): Promise<{ results: TinyfishSearchResult[]; latencyMs: number } | null> {
-  const apiKey = resolveTinyfishApiKey(options.apiKey);
-  if (!apiKey) {
+): Promise<{
+  results: TinyfishSearchResult[];
+  latencyMs: number;
+  /** Set when the empty list means "could not answer". */
+  status?: EngineStatus;
+} | null> {
+  if (!tinyfishAvailable(options.apiKey)) {
     debug("tinyfish", "skipped: no API key");
     return null;
   }
@@ -82,16 +77,16 @@ export async function searchTinyfish(
 
   const url = `https://api.search.tinyfish.ai?${params}`;
   try {
-    const res = await fetch(url, {
-      headers: {
-        "X-API-Key": apiKey,
-        Accept: "application/json",
-      },
-    });
+    const res = await providerFetch(
+      "tinyfish",
+      url,
+      { headers: { Accept: "application/json" } },
+      options.apiKey,
+    );
     const latencyMs = Date.now() - start;
     if (!res.ok) {
       debug("tinyfish", `search HTTP ${res.status}`);
-      return { results: [], latencyMs };
+      return { results: [], latencyMs, status: `http_${res.status}` };
     }
     const body = (await res.json()) as TinyfishSearchResponseBody;
     const results = (body.results ?? [])
@@ -113,7 +108,7 @@ export async function searchTinyfish(
       "tinyfish",
       `search error: ${String(err instanceof Error ? err.message : err)}`,
     );
-    return { results: [], latencyMs };
+    return { results: [], latencyMs, status: "error" };
   }
 }
 
@@ -156,13 +151,17 @@ export async function fetchTinyfish(
   } = {},
 ): Promise<{
   results: TinyfishFetchResult[];
-  errors: Array<{ url: string; error: string }>;
+  errors: Array<{ url: string; error: string; status?: number }>;
 } | null> {
-  const apiKey = resolveTinyfishApiKey(options.apiKey);
-  if (!apiKey) {
+  if (!tinyfishAvailable(options.apiKey)) {
     debug("tinyfish", "fetch skipped: no API key");
     return null;
   }
+
+  const failedForAll = (error: string, status?: number) => ({
+    results: [],
+    errors: urls.map((url) => ({ url, error, status })),
+  });
 
   const body: Record<string, unknown> = {
     urls,
@@ -176,18 +175,20 @@ export async function fetchTinyfish(
   if (options.purpose) body.purpose = options.purpose;
 
   try {
-    const res = await fetch("https://api.fetch.tinyfish.ai", {
-      method: "POST",
-      headers: {
-        "X-API-Key": apiKey,
-        "Content-Type": "application/json",
+    const res = await providerFetch(
+      "tinyfish",
+      "https://api.fetch.tinyfish.ai",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
       },
-      body: JSON.stringify(body),
-    });
+      options.apiKey,
+    );
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       debug("tinyfish", `fetch HTTP ${res.status}: ${text.slice(0, 200)}`);
-      return null;
+      return failedForAll(`HTTP ${res.status}`, res.status);
     }
     const data = (await res.json()) as TinyfishFetchResponseBody;
     debug(
@@ -201,7 +202,7 @@ export async function fetchTinyfish(
   } catch (err) {
     const msg = String(err instanceof Error ? err.message : err);
     debug("tinyfish", `fetch error: ${msg}`);
-    return null;
+    return failedForAll(msg);
   }
 }
 

@@ -3,6 +3,9 @@
 // Returns structured errors for blocked/rate-limited posts instead of
 // bypassing anti-bot controls.
 
+import {
+	withCallSignal,
+} from "../call-context.ts";
 import { readResponseTextWithProgress } from "../fetch.ts";
 import {
 	fetchRedditPostViaCdp,
@@ -54,7 +57,7 @@ async function detectRedditBlock(url: string): Promise<string | null> {
 						redirect: "follow",
 						// Bound the connect/headers phase — a hung socket must
 						// never hang the whole Promise.all (issue #41).
-						signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+						signal: withCallSignal(AbortSignal.timeout(PROBE_TIMEOUT_MS)),
 					});
 					// Stream-read the body with a byte cap and a deadline —
 					// Reddit's 403 block page puts the diagnostic message at

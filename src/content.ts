@@ -9,6 +9,7 @@ import { Readability } from "@mozilla/readability";
 import { Defuddle } from "defuddle/node";
 import { detectBotBlock } from "./bot-detection.ts";
 import { extractDataIslands } from "./data-islands.ts";
+import { throwIfAborted } from "./call-context.ts";
 import { smartFetch, fetchWithPlaywright, fetchBuffer } from "./fetch.ts";
 import { captureResponseValidators } from "./http-validators.ts";
 import {
@@ -1903,6 +1904,9 @@ export async function pullPageEnhanced(
 	deps: PipelineDeps = runtimePipelineDeps,
 ): Promise<PullResult> {
 	const result = await pullPageEnhancedInner(url, opts, _redirectCount, deps);
+	// The steps above are best effort: one that a cancel cut short reads as "no
+	// better text". Callers save what they get here, so a cancel must not pass for it.
+	throwIfAborted();
 	if (!result.ok && result.fetchError) {
 		const stale = serveStaleIfAvailable(url, result.fetchError);
 		if (stale) return runAfterExtractHooks(url, stale);
