@@ -173,3 +173,8 @@ Chrome (Google/Reddit CDP search, AI summaries) is **always headless** (`--headl
 - Profile directory is tmpdir-resident by default (keeps Google cookies out of persistent storage). Opt-in persistence across reboots/tmp-cleanups — which also makes the first search after a restart warm and far less likely to hit Google's `/sorry/` CAPTCHA — via `PI_WEBAIO_CHROME_PROFILE_DIR=/absolute/path`. A leading `~` expands to the home directory even outside a shell (`~`, `~/…`, `~\…`; `~user` is not supported); relative values are rejected; unset keeps the default.
 - `--no-sandbox` is passed only when needed: automatically when running as root, or forced with `PI_WEBAIO_NO_SANDBOX=1` (force off with `=0`). As a normal user no flag is passed, so Chrome's "unsupported command-line flag" infobar never appears.
 - If an old visible Chrome is still running from before this change, stop it once with `node bin/launch.mjs --kill` — the next launch comes up headless.
+- When Chrome runs but its port file is missing, a search restarts it once. `PI_WEBAIO_CDP_REPAIR=0` turns that off, for programs that manage their own Chrome.
+
+## GitHub through the `gh` command
+
+When GitHub's API refuses a request, the tools try again through the `gh` command, if it is installed. `PI_WEBAIO_GH_FALLBACK=0` turns that off.

@@ -1,6 +1,7 @@
-name: Extraction Benchmark
+name: Weekly live checks
 
-# Not wired into per-PR CI — this is a network-dependent benchmark.
+# Not wired into per-PR CI — these depend on the network. `search` fails when a
+# search engine answers and we read nothing from it; `bench` is a report.
 # Run manually via workflow_dispatch, or on a weekly schedule.
 on:
   workflow_dispatch:
@@ -22,9 +23,39 @@ on:
     - cron: "0 6 * * 1"
 
 jobs:
+  search:
+    name: Real searches
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      # yamllint disable-line rule:line-length
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # yamllint disable-line rule:line-length
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Search
+        env:
+          # GitHub's search allows few requests from a shared address without it.
+          GITHUB_TOKEN: ${{ github.token }}
+          PI_WEBAIO_DEBUG: "1"
+        run: npm run check:live
+
   bench:
     name: Extraction quality benchmark
     runs-on: ubuntu-latest
+    # A hang once ran to GitHub's 6 h limit every week, unnoticed.
+    timeout-minutes: 30
     permissions:
       contents: read
 
