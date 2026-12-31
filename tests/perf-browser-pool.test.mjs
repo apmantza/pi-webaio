@@ -10,8 +10,8 @@
 //     until first use).
 //   - The pooled path preserves the SSRF guarantees: the fail-closed
 //     validateUrlForSsrf pre-flight still blocks dangerous URLs, and the
-//     per-page redirect guard (installSsrfRedirectGuard → page.route) is still
-//     installed on pooled pages.
+//     browser's request guard (guardPage) is installed before the page
+//     goes anywhere.
 //   - Warm-vs-cold timing (Playwright-gated): a warm pool acquire is far
 //     faster than a cold launch. Skips cleanly when Playwright/binaries absent.
 //
@@ -91,26 +91,24 @@ test("fetchWithPlaywright: blocks a dangerous URL fail-closed (no pool, no brows
 	);
 });
 
-// ─── SSRF: per-page redirect guard still installed on pooled pages ───
+// ─── SSRF: pooled pages are guarded ──────────────────────────────────
 //
 // Drive fetchWithPlaywright through a FAKE pool + fake page (no browser) using
 // a public IP-literal URL, which validateUrlForSsrf evaluates with no DNS.
-// Assert the per-page guard registers a page.route("**/*") interceptor — the
-// installSsrfRedirectGuard hook that re-validates every redirect/subresource.
+// What the guard does in a real Chrome: tests/redirect-guard.test.mjs.
 
 function fakePooledPage() {
-	const calls = { route: [], goto: [], gotoOptions: [], initScripts: 0 };
+	const calls = { cdp: [], goto: [], gotoOptions: [], initScripts: 0 };
 	return {
 		calls,
-		route(pattern, _cb) {
-			calls.route.push(pattern);
-			return Promise.resolve();
-		},
+		on() {},
+		once() {},
 		addInitScript() {
 			calls.initScripts++;
 			return Promise.resolve();
 		},
 		goto(url, opts) {
+			calls.cdp.push("goto");
 			calls.goto.push(url);
 			calls.gotoOptions.push(opts);
 			return Promise.resolve({ status: () => 200 });
@@ -121,7 +119,15 @@ function fakePooledPage() {
 			return Promise.resolve("<html><body><h1>ok</h1></body></html>");
 		},
 		context() {
-			return { cookies: async () => [] };
+			const browser = { newBrowserCDPSession: async () => cdp };
+			const cdp = {
+				on: (event) => calls.cdp.push(event),
+				send: async (method) => {
+					calls.cdp.push(method);
+					return { frameTree: { frame: { id: "main" } } };
+				},
+			};
+			return { cookies: async () => [], newCDPSession: async () => cdp, browser: () => browser };
 		},
 	};
 }
@@ -167,7 +173,7 @@ test("fetchWithPlaywright: applies the caller timeout to pooled navigation", asy
 	assert.ok(page.calls.gotoOptions[0].timeout <= 2500);
 });
 
-test("fetchWithPlaywright: installs the per-page SSRF redirect guard on a pooled page", async () => {
+test("fetchWithPlaywright: guards a pooled page before it goes anywhere", async () => {
 	const page = fakePooledPage();
 	let released = false;
 	const fakePool = {
@@ -185,10 +191,12 @@ test("fetchWithPlaywright: installs the per-page SSRF redirect guard on a pooled
 	assert.deepEqual(out, { status: 200, url: "https://93.184.216.34/moved" }, "says where the browser ended");
 
 	assert.ok(html && html.includes("ok"), "pooled render returns the page HTML");
-	assert.ok(
-		page.calls.route.includes("**/*"),
-		"per-page SSRF redirect guard must register a **/* route interceptor",
-	);
+	assert.deepEqual(page.calls.cdp, [
+		"Fetch.requestPaused",
+		"Fetch.enable",
+		"Page.getFrameTree",
+		"goto",
+	]);
 	assert.equal(page.calls.goto.length, 1, "navigated exactly once");
 	assert.equal(released, true, "pooled page is released back to the pool");
 });

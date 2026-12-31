@@ -739,53 +739,6 @@ function effectivePort(u: URL): number | null {
 }
 
 /**
- * Synchronous, DNS-free SSRF pre-check for a single URL. Used to gate
- * redirect hops and subresource requests in the Playwright fallback (see
- * fetch.ts), where each mid-chain `Location` cannot be run through the async
- * DNS validator. It catches the high-value cases — literal private/metadata
- * IPs, blocked metadata hostnames, `.local`, private host prefixes, and
- * dangerous service ports — without a resolver call. Hostnames that would
- * only be caught after DNS resolution are NOT covered here (documented
- * limitation); the initial navigation is still fully validated by
- * {@link validateUrlForSsrf}. Fail-closed on an unparsable URL.
- */
-export function fastSsrfBlock(url: string): {
-	dangerous: boolean;
-	reason?: string;
-} {
-	let u: URL;
-	try {
-		u = new URL(url);
-	} catch {
-		return { dangerous: true, reason: "unparseable" };
-	}
-	if (u.protocol !== "http:" && u.protocol !== "https:") {
-		return { dangerous: false };
-	}
-	const host = u.hostname.toLowerCase();
-	if (BLOCKED_HOSTS.has(host)) {
-		return { dangerous: true, reason: "blocked-host" };
-	}
-	const ranges = getAllowRanges();
-	const cleanedIp = host.replace(/^\[|\]$/g, "");
-	if (isIP(cleanedIp)) {
-		const ev = evaluateIp(cleanedIp, ranges);
-		if (
-			!ev.dangerous &&
-			isDangerousPort(effectivePort(u)) &&
-			!ev.explicitlyAllowed
-		) {
-			return { dangerous: true, reason: "dangerous-port" };
-		}
-		return { dangerous: ev.dangerous, reason: ev.reason };
-	}
-	if (isPrivateHostname(host)) {
-		return { dangerous: true, reason: "private-prefix" };
-	}
-	return { dangerous: false };
-}
-
-/**
  * Fast-path private-network hostname check shared by the SSRF validators:
  * returns true when the hostname is obviously private (dot-local or a
  * private IPv4 prefix), without resolving DNS (dedup, jscpd).

@@ -10,6 +10,16 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Fixed
 
+- **Security: a redirect could lead us to a private address.** Only the first address of a page was
+  checked. A public page that redirected to `localhost`, a machine on your network or a cloud metadata
+  address was followed, and the answer returned as the page. This held for normal fetches, the paywall
+  steps and the browser. Every address is now checked before it is requested, and the fetch fails with
+  `blocked_ssrf`. In the browser that includes frames, popups and what scripts request. One limit is
+  left: Chrome can be told by a page to load an address ahead of time without reporting it. Such a request
+  can go out; the page it answers with is never returned. The static API (`pi-webaio/webfetch`) was not affected.
+- **`pi-webaio/webfetch` follows redirects with unescaped letters.** A redirect to `/café` that the server
+  had not escaped led to a wrong address.
+
 ## [1.3.0] - 2026-12-31
 
 ### Added
