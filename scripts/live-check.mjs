@@ -129,7 +129,10 @@ async function main() {
 	const cache = await mkdtemp(join(tmpdir(), "live-check-"));
 	process.env.PI_WEBAIO_CACHE_DIR = cache;
 	const { callTool, closeBrowser } = await import("../src/sdk.ts");
+	const { ensureChrome } = await import("../src/google-ai.ts");
 	try {
+		// A small machine starts Chrome slower than a search waits for it. We judge Google, not that.
+		await ensureChrome().catch((error) => console.error("Chrome did not start:", error));
 		const rows = await check(async (args) => {
 			const { result, details } = await callTool("aio-websearch", args);
 			const google = result.engines?.google;
