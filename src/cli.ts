@@ -23,6 +23,7 @@
  * Exit codes: 0 success, 1 tool error, 2 usage/argument error.
  */
 import { isTool, listTools, runTool } from "./sdk.ts";
+import { InvalidArgumentsError } from "./tools/tool-result.ts";
 
 /** A JSON value — the shape the SDK's tool params accept. */
 type JsonValue =
@@ -187,6 +188,6 @@ export async function main(argv: string[]): Promise<number> {
 		return 0;
 	} catch (err) {
 		process.stderr.write(`Tool error (${cmd}): ${errMessage(err)}\n`);
-		return 1;
+		return err instanceof InvalidArgumentsError ? 2 : 1;
 	}
 }

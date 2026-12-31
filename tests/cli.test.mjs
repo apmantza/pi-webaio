@@ -103,6 +103,13 @@ test("CLI unknown tool exits 2 with a clear message", async () => {
 	assert.ok(stdout.includes("Usage:"), "usage shown on stderr path");
 });
 
+// Recurrence prevented: `src/cli.ts` promises exit 2 for bad arguments, and a refused one gave 1.
+test("CLI refused arguments exit 2 and name the argument", async () => {
+	const { code, stderr } = await runCli(["aio-webquery", "--topK", "3"]);
+	assert.equal(code, 2);
+	assert.match(stderr, /query/);
+});
+
 // ─── Test 4: aio-webquery offline (key-value flags) ──────────────────────
 
 test("CLI aio-webquery via key-value flags (offline)", async () => {

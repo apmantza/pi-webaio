@@ -322,10 +322,37 @@ export function registerWebpullTool(pi: ExtensionAPI): void {
 			const pageUrlToPath = new Map<string, string>();
 			const pagePathToUrl = new Map<string, string>();
 			const pagePathToTitle = new Map<string, string>();
-			const totalUrls =
-				queue.stats().queued + queue.stats().inProgress + queue.stats().completed;
+			// Of this run: pages an earlier one finished are not counted again.
+			const totalUrls = queue.stats().queued + queue.stats().inProgress;
+			const reportPage = (what: string, page: Record<string, unknown>) =>
+				onUpdate?.({
+					content: [
+						{
+							type: "text",
+							text: `⏳ ${ok + err}/${totalUrls} pages processed — ${what}`,
+						},
+					],
+					details: {
+						stage: "stream",
+						ok,
+						err,
+						total: totalUrls,
+						...page,
+						queueStats: queue?.stats(),
+					},
+				});
 
 			try {
+				const errorText = (error: unknown) =>
+					error instanceof Error ? error.message : String(error);
+				/** The queue tries a page again; one it gives up on is counted and named. */
+				const losePage = async (pageUrl: string, message: string) => {
+					if (await queue.fail(pageUrl, message)) return;
+					err++;
+					errors.push(`${pageUrl}: ${message}`);
+					failures.push({ url: pageUrl, message });
+					reportPage(`could not get ${pageUrl}`, { url: pageUrl });
+				};
 				await runPullFromQueue(queue, concurrency, async (pageUrl: string) => {
 					if (signal?.aborted) return;
 
@@ -349,20 +376,12 @@ export function registerWebpullTool(pi: ExtensionAPI): void {
 					} catch (error) {
 						// Left in progress: a resumed pull fetches it again.
 						if (signal?.aborted) return;
-						throw error;
+						await losePage(pageUrl, errorText(error));
+						return;
 					}
 					if (!result.ok) {
 						if (signal?.aborted) return;
-						const willRetry = await queue.fail(
-							pageUrl,
-							result.error ?? "Unknown error",
-						);
-						if (!willRetry) {
-							err++;
-							const message = result.error ?? "Unknown error";
-							errors.push(`${pageUrl}: ${result.error}`);
-							failures.push({ url: pageUrl, message });
-						}
+						await losePage(pageUrl, result.error ?? "Unknown error");
 						return;
 					}
 
@@ -379,7 +398,13 @@ export function registerWebpullTool(pi: ExtensionAPI): void {
 							}) + (result.content ?? ""),
 					};
 
-					const rel = await writePage(page, outDir);
+					let rel: string;
+					try {
+						rel = await writePage(page, outDir);
+					} catch (error) {
+						await losePage(pageUrl, errorText(error));
+						return;
+					}
 					await queue.complete(pageUrl, result.url!);
 					files.push(rel);
 					pageUrlToPath.set(page.url, rel);
@@ -395,25 +420,11 @@ export function registerWebpullTool(pi: ExtensionAPI): void {
 						wordCount: result.wordCount,
 					});
 
-					const qStats = queue.stats();
-					onUpdate?.({
-						content: [
-							{
-								type: "text",
-								text: `⏳ ${ok + err}/${totalUrls} pages processed — pulled ${result.title || page.url} → ${rel}`,
-							},
-						],
-						details: {
-							stage: "stream",
-							ok,
-							err,
-							total: totalUrls,
-							file: rel,
-							title: result.title,
-							url: result.url,
-							wordCount: result.wordCount,
-							queueStats: qStats,
-						},
+					reportPage(`pulled ${result.title || page.url} → ${rel}`, {
+						file: rel,
+						title: result.title,
+						url: result.url,
+						wordCount: result.wordCount,
 					});
 				});
 			} finally {

@@ -6,7 +6,7 @@
 import type { ToolName } from "./output-schemas.ts";
 
 /** A rerank preset, a path to a rules file, or inline rules. */
-export type GogglesParam = string | Record<string, unknown>;
+export type GogglesParam = string | Record<string, unknown> | Record<string, unknown>[];
 
 export interface WebsearchParams {
 	query: string;
