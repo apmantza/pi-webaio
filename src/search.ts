@@ -369,41 +369,6 @@ function parseBingResults(html: string): SearchResult[] {
 	return results;
 }
 
-export function parseMojeekResults(html: string): SearchResult[] {
-	const { document } = parseHTML(html);
-	const results: SearchResult[] = [];
-
-	// Mojeek renders organic results in a <ul class="results-standard"> with
-	// one <li> per result. Reference scrapers disagree on the title-link class:
-	// RivalSearchMCP uses bare `h2 a`, webserp uses `a.ob`, union-search-skill
-	// uses `a.title`. We try all three so a class-name change on Mojeek's side
-	// silently degrades to the next fallback rather than returning 0 results.
-	// Snippet is consistently `p.s` across all implementations.
-	for (const el of document.querySelectorAll("ul.results-standard li")) {
-		const a =
-			el.querySelector("h2 a.title, h2 a.ob, h2 a[class*='title'], h2 a") || null;
-		if (!a) continue;
-		const rawUrl = a.getAttribute("href") || "";
-		const title = a.textContent?.trim() || "";
-		if (!title || !rawUrl) continue;
-
-		let url: string | undefined;
-		try {
-			const u = new URL(rawUrl, "https://www.mojeek.com");
-			url = u.href;
-		} catch {
-			url = rawUrl;
-		}
-		if (!url || !/^https?:/i.test(url)) continue;
-		const hostname = extractDomain(url);
-		if (!hostname || !checkSearchFilters(url, hostname, ["mojeek.com"])) continue;
-
-		const snippet = el.querySelector("p.s")?.textContent?.trim() || "";
-		results.push({ title, url, snippet, domain: hostname });
-	}
-	return results;
-}
-
 export function parseBraveResults(html: string): SearchResult[] {
 	const results: SearchResult[] = [];
 

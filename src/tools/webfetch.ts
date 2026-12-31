@@ -90,6 +90,8 @@ import {
 	type FetchError,
 	type FetchErrorCode,
 	type FetchPhase,
+	FETCH_ERROR_CODES,
+	FETCH_PHASES,
 	fetchErrorFromStatus,
 	fetchErrorInfoFromUnknown,
 	isFetchError,
@@ -1247,55 +1249,10 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 			}
 
 			// ── Validators for legacy → new error mapping ──────────────────
-			const VALID_FETCH_ERROR_CODES: Set<string> = new Set([
-				"invalid_url",
-				"private_ip",
-				"blocked_secret",
-				"redirect_loop",
-				"dns_error",
-				"connect_error",
-				"tls_error",
-				"aborted",
-				"timeout",
-				"rate_limited",
-				"http_error",
-				"not_found",
-				"auth_required",
-				"download_error",
-				"empty_body",
-				"binary_content",
-				"checksum_mismatch",
-				"parse_error",
-				"encoding_error",
-				"out_of_memory",
-				"blocked",
-				"paywall",
-				"bot_detected",
-				"no_content",
-				"unknown",
-			]);
-			const VALID_FETCH_PHASES: Set<string> = new Set([
-				"validation",
-				"connecting",
-				"tls",
-				"waiting",
-				"headers",
-				"downloading",
-				"processing",
-				"rendering",
-				"writing",
-				"finished",
-			]);
-			function asFetchErrorCode(s: string | undefined): FetchErrorCode {
-				return s && VALID_FETCH_ERROR_CODES.has(s)
-					? (s as FetchErrorCode)
-					: ("unknown" as FetchErrorCode);
-			}
-			function asFetchPhase(s: string | undefined): FetchPhase {
-				return s && VALID_FETCH_PHASES.has(s)
-					? (s as FetchPhase)
-					: ("downloading" as FetchPhase);
-			}
+			const asFetchErrorCode = (s?: string): FetchErrorCode =>
+				FETCH_ERROR_CODES.find((code) => code === s) ?? "unknown";
+			const asFetchPhase = (s?: string): FetchPhase =>
+				FETCH_PHASES.find((phase) => phase === s) ?? "downloading";
 
 			// Build a minimal FetchError from a legacy FetchErrorInfo shape.
 			function legacyToFetchError(

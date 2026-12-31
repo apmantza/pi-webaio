@@ -19,70 +19,19 @@
 
 import { debug } from "./debug.ts";
 import { providerFetch } from "./provider-transport.ts";
+import { createCooldown } from "./retry-policy.ts";
 import { stripWww } from "./domain.ts";
 import type { EngineStatus } from "./search.ts";
 
 // ─── Rate-limit cooldown (in-memory) ───────────────────────────────
 
-let rateLimitedUntil = 0;
+const cooldown = createCooldown("firecrawl", "retry_after_seconds");
 
 /** True when FireCrawl is in a rate-limit cooldown. */
-export function isFirecrawlRateLimited(): boolean {
-	return Date.now() < rateLimitedUntil;
-}
-
-/** Record a rate-limit hit with the server's retry-after (or 10min default). */
-function recordRateLimit(retryAfterSeconds = 600): void {
-	rateLimitedUntil = Date.now() + retryAfterSeconds * 1000;
-	debug(
-		"firecrawl",
-		`rate-limited for ${retryAfterSeconds}s (until ${new Date(rateLimitedUntil).toISOString()})`,
-	);
-}
+export const isFirecrawlRateLimited = cooldown.active;
 
 /** Reset the rate-limit cooldown (used by tests). */
-export function resetFirecrawlRateLimit(): void {
-	rateLimitedUntil = 0;
-}
-
-/** Longest cooldown a server hint may ask for. */
-const MAX_COOLDOWN_SECONDS = 24 * 60 * 60;
-
-/** A usable wait in seconds, or undefined when the server's hint is not one. */
-function validRetryAfter(value: unknown): number | undefined {
-	return typeof value === "number" && value > 0
-		? Math.min(value, MAX_COOLDOWN_SECONDS)
-		: undefined;
-}
-
-/** Parse a `Retry-After` header: delta-seconds or an HTTP date. */
-function parseRetryAfterHeader(value: string | null): number | undefined {
-	if (!value) return undefined;
-	const seconds = Number(value);
-	return validRetryAfter(
-		Number.isNaN(seconds)
-			? Math.ceil((Date.parse(value) - Date.now()) / 1000)
-			: seconds,
-	);
-}
-
-/**
- * Enter the rate-limit cooldown after a 429. The wait comes from the
- * `Retry-After` header, then a `retry_after_seconds` body field, then the
- * 10min default: Firecrawl documents neither hint for these endpoints.
- */
-async function handleRateLimitResponse(res: Response): Promise<void> {
-	let retryAfter = parseRetryAfterHeader(res.headers.get("retry-after"));
-	if (retryAfter === undefined) {
-		try {
-			const body = (await res.json()) as { retry_after_seconds?: unknown };
-			retryAfter = validRetryAfter(body.retry_after_seconds);
-		} catch {
-			/* ignore parse error */
-		}
-	}
-	recordRateLimit(retryAfter);
-}
+export const resetFirecrawlRateLimit = cooldown.reset;
 
 /** Describe a non-ok response, with the API's error code when it sends one. */
 async function describeHttpFailure(res: Response): Promise<string> {
@@ -145,7 +94,7 @@ export async function searchFirecrawl(
 
 		// Handle 429 rate-limit
 		if (res.status === 429) {
-			await handleRateLimitResponse(res);
+			await cooldown.start(res);
 			return { results: [], latencyMs, status: "quota" };
 		}
 
@@ -246,7 +195,7 @@ export async function fetchFirecrawl(
 
 		// Handle 429 rate-limit
 		if (res.status === 429) {
-			await handleRateLimitResponse(res);
+			await cooldown.start(res);
 			return { ok: false, error: "rate-limited (HTTP 429)", status: 429 };
 		}
 

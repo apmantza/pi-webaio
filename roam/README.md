@@ -23,7 +23,7 @@ when it failed.
 | `webaio__tools__content` | Gives a page fetched before in this session |
 | `webaio__tools__result` | Gives an earlier result by its id |
 | `webaio__tools__map` | Lists a site's pages or a repository's files |
-| `webaio__tools__pull` | Downloads a site; `folder` saves it on the session's machine |
+| `webaio__tools__pull` | Downloads a site; `folder` saves it on the session's machine; `render` uses a browser |
 | `webaio__tools__query` | Searches a downloaded site without the network |
 | `webaio__tools__research` | Searches a question, reads the best sources and collects their best passages |
 

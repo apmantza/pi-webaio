@@ -970,7 +970,11 @@ export function applyTokenBudget(
 	budget: number,
 	query?: string,
 	url?: string,
-	opts?: { displayBudgetTokens?: number },
+	opts?: {
+		displayBudgetTokens?: number;
+		/** How to get the rest, where "retrieve via aio-webcontent" is no help. */
+		moreHint?: string;
+	},
 ): string {
 	// The caller's number is the contract. This used to floor at 100, which
 	// silently overrode any smaller budget: `budgetTokens: 50` was answered with
@@ -1209,7 +1213,9 @@ export function applyTokenBudget(
 	const omittedSections = originalSections.filter(
 		(s) => !keptHeadings.has(s.heading),
 	);
-	const retrieveHint = url
+	const retrieveHint = opts?.moreHint
+		? opts.moreHint
+		: url
 		? `retrieve via aio-webcontent with URL: ${url}`
 		: "retrieve via aio-webcontent by URL";
 

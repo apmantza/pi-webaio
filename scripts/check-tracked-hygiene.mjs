@@ -36,7 +36,6 @@ export const ALLOWED_ROOT_FILES = new Set([
 	"sonar-project.properties",
 	"tsconfig.dist.json",
 	"tsconfig.json",
-	"tsconfig_strict.json",
 ]);
 
 /** Tracked directories that belong at the repository root. */

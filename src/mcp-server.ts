@@ -86,9 +86,7 @@ function readPackageVersion(): string {
  * per-tool place for it.
  */
 function instructionsOf(tools: ToolInfo[]): string {
-	return tools
-		.map((t) => `${t.name}: ${t.promptGuidelines.join(" ")}`)
-		.join("\n");
+	return tools.flatMap((t) => t.promptGuidelines).join("\n");
 }
 
 /**
@@ -128,6 +126,7 @@ export async function startMcpServer(): Promise<void> {
 		name: t.name,
 		description: t.description,
 		inputSchema: sanitizeJsonSchema(t.parameters),
+		annotations: { title: t.label, ...t.annotations },
 		...(typed ? { outputSchema: t.outputSchema } : {}),
 	}));
 

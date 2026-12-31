@@ -22,11 +22,14 @@ declare module "@earendil-works/pi-coding-agent" {
 			parameters?: unknown;
 			/** JSON Schema of `structuredContent`, which code mode hands to scripts. */
 			outputSchema?: unknown;
+			/** Hints about what the tool does to its surroundings. */
+			annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean };
 			execute: (
 				toolCallId: string,
 				params: any,
 				signal?: AbortSignal,
 				onUpdate?: (update: any) => void,
+				ctx?: { cwd?: string },
 			) => Promise<unknown>;
 			/** Custom rendering for tool call display in TUI */
 			renderCall?: (args: any, theme: any) => any;

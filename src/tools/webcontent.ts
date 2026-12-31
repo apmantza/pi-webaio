@@ -83,6 +83,9 @@ export function fitHeaderToBudget(header: string[], totalTokens: number): string
 	return out;
 }
 
+/** The most one answer gives unasked. MCP clients cut or refuse answers over about 25,000 tokens. */
+export const DEFAULT_MAX_TOKENS = 10_000;
+
 // Per-URL prune result cache — same url+budget+query → same pruned output
 // until content changes (key includes contentHash). Life-depends: avoids
 // re-running BM25 + prune on 116k pi.dev doc per webcontent call.
@@ -194,10 +197,18 @@ export function registerWebcontentTool(pi: ExtensionAPI): void {
 			}
 
 			// ── Default retrieval — with prune cache (life-depends) ───────
-			const budgetTokens = params.budgetTokens as number | undefined;
+			const askedTokens = params.budgetTokens as number | undefined;
+			const shortened =
+				askedTokens === undefined &&
+				estimateTokens(stored.content) > DEFAULT_MAX_TOKENS;
+			const budgetTokens = shortened ? DEFAULT_MAX_TOKENS : askedTokens;
 			const query = params.query as string | undefined;
 			let header = [
 				`Retrieved content for ${stored.url}`,
+				// Before the title, which a page can make as long as it likes.
+				shortened
+					? `Shortened to ${DEFAULT_MAX_TOKENS} of ${estimateTokens(stored.content)} tokens: pass ${query ? "" : "query to choose what is kept, or "}a larger budgetTokens for more.`
+					: "",
 				stored.title ? `Title: ${stored.title}` : "",
 				`Length: ${stored.content.length} chars`,
 				contentHash ? `Content hash: ${contentHash}` : "",
@@ -226,7 +237,7 @@ export function registerWebcontentTool(pi: ExtensionAPI): void {
 						// Same rule as `aio-webfetch`: the header took a share of the caller's
 						// `budgetTokens`, so the footer quotes that number and not the body
 						// share derived from it (#211, observed as 300 -> "267-token budget").
-						{ displayBudgetTokens: budgetTokens },
+						{ displayBudgetTokens: budgetTokens, moreHint: "a larger budgetTokens gives more" },
 					);
 					if (_pruneCache.size >= _PRUNE_CACHE_MAX) {
 						const oldest = _pruneCache.keys().next().value as
@@ -252,6 +263,7 @@ export function registerWebcontentTool(pi: ExtensionAPI): void {
 					timestamp: stored.timestamp,
 					length: stored.content.length,
 					budgeted: budgetTokens !== undefined,
+					shortened,
 					contentHash,
 					unchanged,
 					hasPreviousVersion: stored.previousContent !== undefined,
@@ -259,7 +271,8 @@ export function registerWebcontentTool(pi: ExtensionAPI): void {
 				...succeeded("aio-webcontent", {
 					url: stored.url,
 					title: stored.title,
-					...contentBudget()(displayContent),
+					// A script gets the whole page: only the text an agent reads is shortened.
+					...contentBudget()(shortened ? stored.content : displayContent),
 					contentHash,
 					...(stored.previousContentHash ? { unchanged } : {}),
 				}),

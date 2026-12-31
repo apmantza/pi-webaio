@@ -413,15 +413,3 @@ export function extractTerms(text: string, options: BM25Options = {}): string[] 
 	const { minTermLen = 2, stopWords = DEFAULT_STOP_WORDS } = options;
 	return tokenize(text, minTermLen, stopWords);
 }
-
-/**
- * Convenience: score multiple documents against a query in one call.
- */
-export function scoreAllRelevance(
-	documents: string[],
-	query: string,
-	options: BM25Options = {},
-): number[] {
-	const scorer = createBM25Scorer(query, options);
-	return scorer.scoreAll(documents);
-}

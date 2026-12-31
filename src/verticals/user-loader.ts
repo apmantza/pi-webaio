@@ -83,16 +83,21 @@ function validate(mod: unknown): UserExtractorModule | string {
 // ─── Loader ──────────────────────────────────────────────────────────
 
 /**
- * Default config directory: ~/.pi/agent/webaio/verticals/
+ * Default config directory: webaio/verticals/ in pi's directory (~/.pi/agent)
  * Override by passing a dirPath or setting PI_WEBAIO_USER_VERTICALS_DIR
  * (useful for tests).
  */
-function resolveUserVerticalsDir(override?: string): string {
+export function resolveUserVerticalsDir(override?: string): string {
 	if (override) return resolve(override);
 	if (process.env.PI_WEBAIO_USER_VERTICALS_DIR) {
 		return resolve(process.env.PI_WEBAIO_USER_VERTICALS_DIR);
 	}
-	return join(homedir(), ".pi", "agent", "webaio", "verticals");
+	// pi's own directory, which PI_CODING_AGENT_DIR or its --agent-dir moves.
+	const moved = process.env.PI_CODING_AGENT_DIR;
+	const agentDir = moved
+		? resolve(moved.replace(/^~(?=$|[\\/])/, homedir()))
+		: join(homedir(), ".pi", "agent");
+	return join(agentDir, "webaio", "verticals");
 }
 
 /**

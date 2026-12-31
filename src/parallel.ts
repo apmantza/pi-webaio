@@ -23,6 +23,7 @@
 
 import { debug } from "./debug.ts";
 import { providerAvailable, providerFetch } from "./provider-transport.ts";
+import { createCooldown } from "./retry-policy.ts";
 import { stripWww } from "./domain.ts";
 import type { EngineStatus } from "./search.ts";
 
@@ -34,41 +35,13 @@ const MAX_EXTRACT_URLS = 20;
 
 // ─── Rate-limit cooldown (in-memory) ───────────────────────────────
 
-let rateLimitedUntil = 0;
+const cooldown = createCooldown("parallel", "retry_after");
 
 /** True when Parallel is in a rate-limit cooldown. */
-export function isParallelRateLimited(): boolean {
-	return Date.now() < rateLimitedUntil;
-}
-
-/** Record a rate-limit hit with the server's retry-after (or 10min default). */
-function recordRateLimit(retryAfterSeconds = 600): void {
-	rateLimitedUntil = Date.now() + retryAfterSeconds * 1000;
-	debug(
-		"parallel",
-		`rate-limited for ${retryAfterSeconds}s (until ${new Date(rateLimitedUntil).toISOString()})`,
-	);
-}
+export const isParallelRateLimited = cooldown.active;
 
 /** Reset the rate-limit cooldown (used by tests). */
-export function resetParallelRateLimit(): void {
-	rateLimitedUntil = 0;
-}
-
-/**
- * Parse the server's retry-after hint off a 429 response body (best-effort)
- * and enter the rate-limit cooldown. Mirrors the FireCrawl client's handling.
- */
-async function handleRateLimitResponse(res: Response): Promise<void> {
-	let retryAfter = 600;
-	try {
-		const body = (await res.json()) as { retry_after?: number };
-		if (body.retry_after) retryAfter = body.retry_after;
-	} catch {
-		/* ignore parse error */
-	}
-	recordRateLimit(retryAfter);
-}
+export const resetParallelRateLimit = cooldown.reset;
 
 // ─── API key resolution ────────────────────────────────────────────
 
@@ -156,7 +129,7 @@ export async function searchParallel(
 
 		// Handle 429 rate-limit
 		if (res.status === 429) {
-			await handleRateLimitResponse(res);
+			await cooldown.start(res);
 			return { results: [], latencyMs, status: "quota" };
 		}
 
@@ -272,7 +245,7 @@ export async function fetchParallel(
 
 		// Handle 429 rate-limit
 		if (res.status === 429) {
-			await handleRateLimitResponse(res);
+			await cooldown.start(res);
 			return failedForAll("rate-limited (HTTP 429)", 429);
 		}
 

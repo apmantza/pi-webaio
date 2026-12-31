@@ -62,6 +62,8 @@ export interface CallContext {
 	signal?: AbortSignal;
 	providers?: ProviderTransport;
 	policy?: CallPolicy;
+	/** The directory a relative path of the caller starts from. */
+	cwd?: string;
 }
 
 const storage = new AsyncLocalStorage<CallContext>();
@@ -76,6 +78,7 @@ export function runInCallContext<T>(context: CallContext, fn: () => T): T {
 	const merged: CallContext = { ...currentContext() };
 	if (context.signal) merged.signal = context.signal;
 	if (context.providers) merged.providers = context.providers;
+	if (context.cwd) merged.cwd = context.cwd;
 	if (context.policy) merged.policy = { ...merged.policy, ...context.policy };
 	return storage.run(merged, fn);
 }
@@ -84,6 +87,11 @@ export function runInCallContext<T>(context: CallContext, fn: () => T): T {
 export function runDetached<T>(fn: () => T): T {
 	const { signal: _signal, ...rest } = currentContext();
 	return storage.run(rest, fn);
+}
+
+/** Where relative paths of the current call start: the session's directory, else the program's. */
+export function callCwd(): string {
+	return currentContext().cwd ?? process.cwd();
 }
 
 export function callAborted(): boolean {

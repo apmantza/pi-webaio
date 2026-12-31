@@ -44,18 +44,6 @@ export function contentHashShort(
 }
 
 /**
- * True when `content` matches a previously recorded hash. Returns false
- * when there is no prior hash to compare against (first sighting).
- */
-export function contentUnchanged(
-	content: string,
-	previousHash: string | undefined,
-): boolean {
-	if (!previousHash) return false;
-	return hashContent(content) === previousHash;
-}
-
-/**
  * True when two recorded hashes are identical. Tolerates a short
  * (truncated) `previousHash` by comparing only its length, so a digest
  * stored in truncated form still matches a freshly computed full hash.

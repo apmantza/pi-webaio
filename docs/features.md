@@ -12,7 +12,7 @@ When you search, pi-webaio queries four HTTP engines (DuckDuckGo, Brave, Yahoo, 
 
 Long pages are **not** auto-summarized by default — instead you get a frugal, lossless preview (a heading outline plus the single largest content section), and the full content is always saved to disk. Pass `summarize: true` to opt in to an AI summary via Google AI Mode (headless Chrome). For sites with API-first extractors (GitHub, YouTube, npm, PyPI, crates.io, RubyGems, Packagist, pub.dev, Go, NuGet, Reddit, Hacker News, arXiv, Stack Exchange, Wikipedia, Open Library, DEV.to, SonarCloud, docs sites, Context7, DeepWiki), pi-webaio bypasses HTML scraping entirely and pulls structured data directly.
 
-For RAG pipelines, fetches can be returned as **paragraph-bounded chunks with overlap** (CJK-aware token estimation). All 8 tools ship with polished **TUI rendering** (real-time progress, elapsed time, phase/category badges, retry hints) and a **phase-aware error system** (26 failure codes × 10 fetch phases × 7 categories) that includes smart retry-timeout suggestions based on partial download progress.
+For RAG pipelines, fetches can be returned as **paragraph-bounded chunks with overlap** (CJK-aware token estimation). All 8 tools ship with polished **TUI rendering** (real-time progress, elapsed time, phase/category badges, retry hints) and a **phase-aware error system** that includes smart retry-timeout suggestions based on partial download progress.
 
 It's built for agents that need to:
 
@@ -100,7 +100,7 @@ SonarCloud URLs (`sonarcloud.io/project/...`) are fetched via the SonarCloud RES
 
 ### API-first extractors (vertical registry)
 
-These 21 sites are handled by [dedicated extractors](../src/verticals/) that use their public APIs:
+These sites are handled by [dedicated extractors](../src/verticals/) that use their public APIs:
 
 | Site               | Extractor                        | API                                              |
 | ------------------ | -------------------------------- | ------------------------------------------------ |
@@ -122,6 +122,9 @@ These 21 sites are handled by [dedicated extractors](../src/verticals/) that use
 | **GitLab**         | `src/verticals/gitlab.ts`        | GitLab REST API v4 (gitlab.com + self-hosted)    |
 | **Context7**       | `src/verticals/context7.ts`      | Context7 library-docs API (keyless two-step search → fetch; honors optional `CONTEXT7_API_KEY`) |
 | **DeepWiki**       | `src/verticals/deepwiki.ts`      | DeepWiki repo Q&A via MCP JSON-RPC (`deepwiki.com/{owner}/{repo}`, question from `?q=`/`?question=`) |
+| **YouTube**        | `src/verticals/youtube.ts`       | Transcript + metadata                            |
+| **SonarCloud**     | `src/verticals/sonarcloud.ts`    | SonarCloud API                                   |
+| **X / Twitter**    | `src/verticals/twitter.ts`       | FxTwitter public JSON (single posts)             |
 | **Docs sites**     | `src/verticals/docs-site.ts`     | Docusaurus, GitBook, MDN, VitePress extraction   |
 
 All vertical extractors tag their output with `> via <name>`, which automatically skips AI summarization.
@@ -199,15 +202,15 @@ The chunks are also formatted as a readable numbered text section in the tool ou
 
 ## Error handling
 
-`aio-webfetch` uses a **phase-aware FetchError system** with 26 failure codes × 10 fetch phases × 7 categories. Each error carries:
+`aio-webfetch` uses a **phase-aware FetchError system**. Each error carries:
 
-- `code` (e.g. `http_error`, `tls_error`, `timeout`, `blocked`, `paywall`, `security_blocked`)
-- `phase` (e.g. `connecting`, `loading`, `headers`, `downloading`, `processing`)
-- `category` (e.g. `network`, `server`, `security`, `client`)
+- `code` (e.g. `http_error`, `tls_error`, `timeout`, `blocked`, `paywall`, `blocked_ssrf`)
+- `phase` (e.g. `validation`, `connecting`, `headers`, `downloading`, `processing`)
+- `category` (e.g. `validation`, `network`, `server`, `blocked`)
 - `retryable` (boolean — whether the agent should try again)
 - `statusCode`, `downloadedBytes`, `contentLength`, `elapsedMs` (for smart retry-timeout suggestions)
 
-When a partial download is interrupted by a timeout, the suggested retry timeout is extrapolated from the download rate. Security blocks (secrets in URL, private IPs) are flagged with a clear `security_blocked` code instead of a generic "Could not reach server" error.
+When a partial download is interrupted by a timeout, the suggested retry timeout is extrapolated from the download rate. Security blocks (secrets in URL, private IPs) are flagged with their own codes (`blocked_secret`, `private_ip`, `blocked_ssrf`) instead of a generic "Could not reach server" error.
 
 The TUI error view shows the phase + category badge and the suggested retry hint when the error is retryable.
 

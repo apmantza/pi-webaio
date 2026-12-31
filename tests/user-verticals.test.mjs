@@ -9,12 +9,13 @@
 
 import assert from "node:assert";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import {
 	loadUserExtractors,
+	resolveUserVerticalsDir,
 } from "../src/verticals/user-loader.ts";
 
 import {
@@ -235,4 +236,23 @@ export default {
 	assert.strictEqual(loaded.length, 3);
 	const names = loaded.map((e) => e.name).sort();
 	assert.deepStrictEqual(names, ["alpha", "beta", "gamma"]);
+});
+
+// Recurrence prevented: with pi's directory moved (--agent-dir), custom verticals were still read from ~/.pi/agent.
+test("custom verticals live in pi's own directory, wherever that is", () => {
+	const saved = { ...process.env };
+	try {
+		delete process.env.PI_WEBAIO_USER_VERTICALS_DIR;
+		process.env.PI_CODING_AGENT_DIR = "/srv/pi";
+		assert.equal(resolveUserVerticalsDir(), join("/srv/pi", "webaio", "verticals"));
+		process.env.PI_CODING_AGENT_DIR = "~/pi";
+		assert.equal(resolveUserVerticalsDir(), join(homedir(), "pi", "webaio", "verticals"));
+		delete process.env.PI_CODING_AGENT_DIR;
+		assert.equal(resolveUserVerticalsDir(), join(homedir(), ".pi", "agent", "webaio", "verticals"));
+	} finally {
+		for (const key of ["PI_WEBAIO_USER_VERTICALS_DIR", "PI_CODING_AGENT_DIR"]) {
+			if (saved[key] === undefined) delete process.env[key];
+			else process.env[key] = saved[key];
+		}
+	}
 });

@@ -84,6 +84,11 @@ All notable changes to pi-webaio will be documented in this file.
   retries, browser pages and GitHub commands below it. A cancelled `aio-webpull` keeps the pages it saved and
   does not count the interrupted ones as failures, so the next pull fetches them.
 
+- **`aio-webcontent` gives an agent at most 10,000 tokens unless asked for more.** A long page came back whole, which
+  MCP clients cut or refuse. The answer says how long the page is; `query` picks what is kept and
+  `budgetTokens` sets another ceiling. The typed result of `callTool()`, MCP, Pi Roam scripts and
+  `pi-webaio-cli --json` (new there, as `result`) still has the whole page.
+
 ### Removed
 
 - **Lifecycle hooks (`afterFetch`/`afterExtract`, `PI_WEBAIO_USER_HOOKS_DIR`).** Announced in 0.7.2, but the code that
@@ -93,6 +98,10 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Fixed
 
+- **One set of retry rules.** Page fetches now ask again after a 408 or 425, as they do after a 503. Parallel honours the
+  `Retry-After` header. When GitHub asks for a wait of more than 10 seconds, the call fails with GitHub's answer instead of
+  hanging, for up to an hour.
+- **PDFs are released after reading.** `aio-webfetch` kept each parsed PDF in memory.
 - **Programs end when their work is done.** The CLI exits after a search with Google or an `aio-webpull`, and the MCP
   server exits when its client leaves, cancelling what still runs; both used to stay up behind the Google helper process
   or the browser kept warm between fetches. Pages still being prefetched can hold the CLI for up to 15 s each, two at a time. pi closes that
@@ -106,6 +115,14 @@ All notable changes to pi-webaio will be documented in this file.
 - **`aio-websearch` returns at most `max` results**, best first. It returned every engine's list added up, so the
   default of 8 gave 15 or more. Snippets are one line of at most 300 characters, the site is no longer repeated beside
   an address that shows it, and addresses lose tracking parameters but keep their `www.`.
+
+- **pi-webaio follows pi to where it works.** A research bundle or a `goggles` file with a relative path is looked for
+  in the session's directory, not in the one pi was started from (`cwd` in `pi-webaio/sdk`). Custom verticals are read
+  from pi's own directory when `PI_CODING_AGENT_DIR` or `--agent-dir` moves it.
+
+- **The tools tell agents and hosts more.** Every guideline in pi's system prompt names its tool, and every tool says
+  whether it only reads (pi and MCP `annotations`), so a client need not ask before a search. In Pi Roam, a download
+  takes `render` for sites that build their pages by script, and all options are described.
 
 - **Results take less room and say more.** `aio-webresearch` now lists its sources, each with its address and best
   passage, instead of only counting them. `aio-webmap` writes a shared site or folder once, drops lists it already

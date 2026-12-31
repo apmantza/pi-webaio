@@ -45,7 +45,7 @@ After fetching, use the built-in `read` tool to inspect the full saved file.
 Use aio-webfetch to download https://expressjs.com/en/guide/routing.html (outline: true)
 ```
 
-Returns only a ~50-token heading outline (total + per-section word counts). The full content is still saved + cached — then fetch just the section you want with `query`, or the whole page with `aio-webcontent`.
+Returns only a ~50-token heading outline (total + per-section word counts). The full content is still saved + cached — then fetch just the section you want with `query`, or the whole page with `aio-webcontent` (over 10,000 tokens, with a larger `budgetTokens`).
 
 ### Get a focused answer from one page
 
@@ -108,7 +108,7 @@ Use aio-webfetch to download https://example.com (browser: "firefox_147", os: "l
 ### Retrieve stored content (no re-download)
 
 ```
-Use aio-webcontent to get the full content from https://example.com/article
+Use aio-webcontent to get the stored content of https://example.com/article
 ```
 
 See what changed since the last fetch (section-level diff):

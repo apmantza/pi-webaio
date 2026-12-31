@@ -9,6 +9,7 @@
 // marker (e.g. "/reference/"), or a title term, with a signed weight
 // that's summed additively into the ranking score.
 
+import { callCwd } from "./call-context.ts";
 import { stripWww } from "./domain.ts";
 
 /** A single boost/demote rule. Any of the match fields may be combined;
@@ -238,7 +239,7 @@ export async function loadGoggles(
 	try {
 		const { readFile } = await import("node:fs/promises");
 		const { resolve } = await import("node:path");
-		const text = await readFile(resolve(process.cwd(), trimmed), "utf8");
+		const text = await readFile(resolve(callCwd(), trimmed), "utf8");
 		return normalizeCustomRules(JSON.parse(text));
 	} catch {
 		return undefined;

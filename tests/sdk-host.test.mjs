@@ -12,7 +12,7 @@
 import { strict as assert } from "node:assert";
 import * as childProcess from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, beforeEach, mock, test } from "node:test";
@@ -286,17 +286,73 @@ test("without a transport the machine's key is used as before", async () => {
 	assert.equal(sent, "machine-key");
 });
 
+/** A web where every search finds one guide. */
+const guideFound = (url) =>
+	new Response(
+		String(url).includes("duckduckgo")
+			? `<div class="result"><a class="result__a" href="${SITE}/lever-guide">lever-guide</a><a class="result__snippet">s</a></div>`
+			: `<!doctype html><html><head><title>Guide</title></head><body><h1>Guide</h1><p>${"Long levers lift heavy loads. ".repeat(30)}</p></body></html>`,
+		{ headers: { "content-type": "text/html" } },
+	);
+
+// Recurrence prevented: pi can run a session in another directory than its own process, and the
+// research bundle landed in the wrong project.
+test("a relative path starts in the session's directory", async () => {
+	network = guideFound;
+	const params = { query: "levers moved", outDir: "levers" };
+	const viaSdk = join(home, "sdk-project");
+	const viaPi = join(home, "pi-project");
+	mkdirSync(viaSdk);
+	mkdirSync(viaPi);
+	const { registerLazyTools } = await import("../src/tools/lazy.ts");
+	const tools = new Map();
+	registerLazyTools({ registerTool: (tool) => tools.set(tool.name, tool) });
+	await callTool("aio-webresearch", params, { cwd: viaSdk });
+	await tools.get("aio-webresearch").execute("id", params, undefined, undefined, { cwd: viaPi });
+	for (const dir of [viaSdk, viaPi]) {
+		assert.ok(existsSync(join(dir, ".pi", "webaio-research", "levers", "STATUS.md")), dir);
+	}
+	writeFileSync(join(viaPi, "rules.json"), '{"name":"mine","rules":[]}');
+	const [{ runInCallContext }, { loadGoggles }] = await Promise.all([import("../src/call-context.ts"), import("../src/goggles.ts")]);
+	assert.equal((await runInCallContext({ cwd: viaPi }, () => loadGoggles("rules.json")))?.name, "mine");
+});
+
+// Recurrence prevented: pi puts the guidelines of all tools in one list, where "Retrieve by response ID."
+// belongs to nobody.
+test("every guideline names its tool, and every tool says what it changes", () => {
+	for (const { name, promptGuidelines, annotations } of listTools()) {
+		for (const line of promptGuidelines) assert.ok(line.includes(name), `${name}: ${line}`);
+		const writes = name === "aio-webpull" || name === "aio-webresearch";
+		assert.equal(annotations.readOnlyHint, !writes, name);
+		// It replaces the files of an earlier run, the claims written into them too.
+		assert.equal(annotations.destructiveHint ?? false, name === "aio-webresearch", name);
+		const offline = ["aio-webcontent", "aio-webresult", "aio-webquery"].includes(name);
+		assert.equal(annotations.openWorldHint, !offline, name);
+	}
+});
+
+// Recurrence prevented: a stored page of any length went into the conversation whole.
+test("a long stored page is shortened for an agent unless it asks for more", async () => {
+	const { storeContent } = await import("../src/session-store.ts");
+	const url = `${SITE}/book`;
+	const page = Array.from({ length: 400 }, (_, i) => `## Part ${i}\n\n${`Lever ${i} lifts loads. `.repeat(20)}`).join("\n\n");
+	storeContent(url, "Book ".repeat(3_000), page);
+	const short = await call("aio-webcontent", { url });
+	assert.ok(short.text.length < page.length / 2, `${short.text.length} of ${page.length}`);
+	assert.match(short.text, /Shortened to 10000 of \d+ tokens: pass query .* or a larger budgetTokens/);
+	assert.doesNotMatch(short.text, /retrieve via/, "the same call again gives no more");
+	const asked = await call("aio-webcontent", { url, query: "Lever 377" });
+	assert.match(asked.text, /tokens: pass a larger budgetTokens/);
+	assert.ok(asked.text.includes("## Part 377"));
+	assert.equal(short.result.content, page, "a script gets the whole page");
+	const whole = await call("aio-webcontent", { url, budgetTokens: 100_000 });
+	assert.ok(whole.text.includes("## Part 399"));
+	assert.doesNotMatch(whole.text, /Shortened/);
+});
+
 // Recurrence prevented: a research call printed counts and five long paths, but not one of its sources.
 test("research names each source with its best passage", async () => {
-	const hit = (path) =>
-		`<div class="result"><a class="result__a" href="${SITE}/${path}">${path}</a><a class="result__snippet">s</a></div>`;
-	network = (url) =>
-		new Response(
-			String(url).includes("duckduckgo")
-				? hit("lever-guide")
-				: `<!doctype html><html><head><title>Guide</title></head><body><h1>Guide</h1><p>${"Long levers lift heavy loads. ".repeat(30)}</p></body></html>`,
-			{ headers: { "content-type": "text/html" } },
-		);
+	network = guideFound;
 	const { text, result } = await callTool("aio-webresearch", { query: "levers lift", writeBundle: false });
 	assert.equal(result.ok, true, text);
 	assert.match(text, /\nS1\. Guide\n   \S+\/lever-guide\n   .*Long levers lift/);

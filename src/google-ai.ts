@@ -63,13 +63,6 @@ function resolvePath(...segments: string[]): string {
 
 // ─── Types ───────────────────────────────────────────────────────────
 
-export interface GoogleAIResult {
-	query: string;
-	url: string;
-	answer: string;
-	sources: Array<{ title: string; url: string }>;
-}
-
 export interface GoogleSearchResult {
 	title: string;
 	url: string;
@@ -2423,85 +2416,6 @@ export async function ensureChrome(
 	};
 	launch.then(done, done);
 	return awaitWithinBudget(launch, options);
-}
-
-/**
- * Check if Chrome CDP is available without launching it.
- */
-export async function checkChromeRunning(): Promise<ChromeStatus> {
-	const launchBin = resolvePath("bin", "launch.mjs");
-	try {
-		const result = await runNodeChild([launchBin, "--status"], {
-			timeoutMs: 10000,
-			timeoutMessage: "Chrome status check timed out after 10s",
-		});
-		if (result.code === 0 && result.stdout.includes("Running")) {
-			const pidMatch = result.stdout.match(/pid (\d+)/);
-			return {
-				running: true,
-				ready: true,
-				pid: pidMatch ? Number.parseInt(pidMatch[1], 10) : undefined,
-			};
-		}
-	} catch {
-		// status checks should never throw to callers
-	}
-	return { running: false, ready: false };
-}
-
-// ─── Google AI Search ────────────────────────────────────────────────
-
-/**
- * Run a Google AI search query via CDP.
- * Automatically ensures Chrome is running before executing.
- */
-export async function googleAISearch(
-	query: string,
-	options: {
-		short?: boolean;
-		headless?: boolean;
-		locale?: string;
-		timeoutMs?: number;
-	} = {},
-): Promise<GoogleAIResult> {
-	const { short = false, headless, locale, timeoutMs = 60000 } = options;
-	const useHeadless = shouldUseHeadless(headless);
-	const extractorBin = resolvePath("extractors", "google-ai.mjs");
-
-	if (!existsSync(extractorBin)) {
-		throw new Error(
-			"Google AI extractor not found (extractors/google-ai.mjs is missing). AI summarization unavailable without this file.",
-		);
-	}
-
-	const args: string[] = [extractorBin, query];
-	if (short) args.push("--short");
-	if (locale) args.push("--locale", locale);
-
-	const greedyProfileDir = chromeProfileDir().replace(/\\/g, "/");
-	const result = await runNodeChild(args, {
-		env: {
-			...process.env,
-			CDP_PROFILE_DIR: greedyProfileDir,
-			GREEDY_SEARCH_HEADLESS: useHeadless ? "1" : "0",
-		} as Record<string, string>,
-		timeoutMs,
-		timeoutMessage: `Google AI search timed out after ${timeoutMs / 1000}s`,
-	});
-
-	if (result.code !== 0) {
-		throw new Error(
-			result.stderr.trim() || `google-ai.mjs exited with code ${result.code}`,
-		);
-	}
-
-	try {
-		return JSON.parse(result.stdout.trim()) as GoogleAIResult;
-	} catch {
-		throw new Error(
-			`Invalid JSON from google-ai.mjs: ${result.stdout.slice(0, 200)}`,
-		);
-	}
 }
 
 /**
