@@ -213,16 +213,7 @@ export function createSessionCache({
 		store.set(key, { url, title, content, timestamp: Date.now() });
 	}
 
-	function cleanupSessionCache() {
-		const now = Date.now();
-		for (const [url, entry] of store) {
-			if (now - entry.timestamp > ttlMs) {
-				store.delete(url);
-			}
-		}
-	}
-
-	return { store, getStoredContent, storeContent, cleanupSessionCache };
+	return { store, getStoredContent, storeContent };
 }
 
 // ─── API provider clients (Firecrawl, Parallel) ─────────────────────

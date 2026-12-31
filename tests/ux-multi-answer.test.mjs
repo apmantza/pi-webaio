@@ -26,11 +26,13 @@ import {
 	rankChunksAcrossSources,
 } from "../src/multi-answer.ts";
 import {
-	applyQueryAnswerMode,
-	buildFrugalPreview,
 	registerWebfetchTool,
 	resolveFetchTargets,
 } from "../src/tools/webfetch.ts";
+import {
+	applyQueryAnswerMode,
+	buildFrugalPreview,
+} from "../src/tools/webfetch-text.ts";
 import {
 	getStoredContent,
 	normalizeCacheKey,

@@ -46,7 +46,8 @@ async function prefetchUrl(url: string): Promise<void> {
 		const result = await runInCallContext({ signal: ac.signal }, () =>
 			pullPageEnhanced(url, { mode: "auto" }),
 		);
-		if (!result.ok || !result.content) return;
+		// An older copy is in the cache already; storing it would make it look new.
+		if (!result.ok || !result.content || result.stale) return;
 
 		storeContent(result.url ?? url, result.title, frontmatter(result.title ?? url, result.url ?? url, {
 			author: result.author,

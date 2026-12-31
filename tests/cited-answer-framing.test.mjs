@@ -18,7 +18,10 @@
 import assert from "node:assert";
 import test from "node:test";
 import { formatMultiSourceAnswer } from "../src/multi-answer.ts";
-import { buildMultiAnswerText, composeMultiAnswerText } from "../src/tools/webfetch.ts";
+import {
+	buildMultiAnswerText,
+	composeMultiAnswerText,
+} from "../src/tools/webfetch-text.ts";
 import { estimateTokens } from "../src/token-count.ts";
 
 const mk = (n, url, text) => ({

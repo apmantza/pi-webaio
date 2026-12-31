@@ -1,7 +1,10 @@
 import { failed, succeeded } from "./tool-result.ts";
 import { TOOL_METADATA } from "./lazy.ts";
 import { join, isAbsolute, resolve, relative } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type {
+	AgentToolResult,
+	ExtensionAPI,
+} from "@earendil-works/pi-coding-agent";
 import { tmpdir } from "node:os";
 import { existsSync } from "node:fs";
 import { BASE_TEMP } from "../cache-dir.ts";
@@ -69,12 +72,10 @@ export function resolveCorpusDir(
 export function registerWebqueryTool(pi: ExtensionAPI): void {
 	pi.registerTool({
 		...TOOL_METADATA["aio-webquery"],
-		async execute(_toolCallId: string, params: any): Promise<any> {
-			const query: string = params.query;
-			const topK: number =
-				Number.isFinite(params.topK) && params.topK > 0
-					? Math.floor(params.topK)
-					: 8;
+		async execute(_toolCallId, params): Promise<AgentToolResult<unknown>> {
+			const { query, topK: wanted = 8 } = params;
+			const topK =
+				Number.isFinite(wanted) && wanted > 0 ? Math.floor(wanted) : 8;
 
 			// Resolve directory (relative paths resolve against the temp base — B5).
 			const dir: string = resolveCorpusDir(params.dir);
@@ -122,7 +123,7 @@ export function registerWebqueryTool(pi: ExtensionAPI): void {
 			const cached = _queryCache.get(cacheKey) as
 				| {
 						builtAt: string;
-						result: { content: { type: string; text: string }[]; details: unknown };
+						result: AgentToolResult<unknown>;
 				  }
 				| undefined;
 			if (cached && cached.builtAt === index.builtAt) {
@@ -174,7 +175,7 @@ export function registerWebqueryTool(pi: ExtensionAPI): void {
 				lines.push("");
 			}
 
-			const result = {
+			const result: AgentToolResult<unknown> = {
 				content: [{ type: "text", text: lines.join("\n") }],
 				details: {
 					found: true,

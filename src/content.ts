@@ -1324,13 +1324,16 @@ export function serveStaleIfAvailable(
 	const entry = getStoredContentAnyAge(url);
 	if (!entry?.content) return null;
 	const staleDate = new Date(entry.timestamp).toISOString().slice(0, 10);
-	const notice = `> 📼 STALE cache from ${staleDate} — live fetch failed (${code}${statusCode ? `, HTTP ${statusCode}` : ""}); showing the last good copy.`;
+	const staleReason = `${code}${statusCode ? `, HTTP ${statusCode}` : ""}`;
+	const notice = `> 📼 STALE cache from ${staleDate} — live fetch failed (${staleReason}); showing the last good copy.`;
 	return {
 		ok: true,
 		url,
+		title: entry.title,
 		content: `${notice}\n\n${entry.content}`,
 		stale: true,
 		staleDate,
+		staleReason,
 	};
 }
 

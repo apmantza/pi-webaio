@@ -6,6 +6,7 @@
  * helpers give each tool's typed `structuredContent` its shared shape: `ok`,
  * and on failure `error` with a stable code.
  */
+import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 import {
 	CallAbortedError,
 	callAborted,
@@ -43,8 +44,8 @@ type Execute = (
 	toolCallId: string,
 	params: unknown,
 	signal?: AbortSignal,
-	onUpdate?: (update: unknown) => void,
-) => Promise<unknown>;
+	onUpdate?: (update: AgentToolResult<unknown>) => void,
+) => Promise<AgentToolResult<unknown>>;
 
 /** The caller passed arguments the tool does not take. */
 export class InvalidArgumentsError extends Error {
@@ -93,7 +94,7 @@ export function runToolCall(name: string, execute: Execute): Execute {
 			enforcePolicy(params);
 			const report =
 				onUpdate &&
-				((update: unknown) => {
+				((update: AgentToolResult<unknown>) => {
 					if (!callAborted()) onUpdate(update);
 				});
 			const work = execute(toolCallId, params, signal, report);
@@ -117,15 +118,13 @@ export function runToolCall(name: string, execute: Execute): Execute {
  * Reduce the typed result to plain JSON: pi's code mode, an MCP client and a
  * plugin host all pass it on as JSON, and an `undefined` field fails there.
  */
-function plainResult(result: unknown): unknown {
-	const typed = (result as { structuredContent?: unknown } | undefined)
-		?.structuredContent;
+function plainResult(
+	result: AgentToolResult<unknown>,
+): AgentToolResult<unknown> {
+	const typed = result?.structuredContent;
 	return typed === undefined
 		? result
-		: {
-				...(result as object),
-				structuredContent: JSON.parse(JSON.stringify(typed)),
-			};
+		: { ...result, structuredContent: JSON.parse(JSON.stringify(typed)) };
 }
 
 /** The frozen object `createFetchError` builds, which some layers throw. */
@@ -160,11 +159,13 @@ export function toolErrorFrom(err: unknown): ToolError {
 		: { code, message, retryable };
 }
 
+/** `runToolCall` makes it plain JSON before any host sees it. */
+type Structured = AgentToolResult<unknown>["structuredContent"];
 type Fields<N extends ToolName> = Omit<ToolOutputs[N], "ok" | "error">;
 
 /** Typed output of a call that worked. */
 export function succeeded<N extends ToolName>(_tool: N, fields: Fields<N>) {
-	return { structuredContent: { ok: true, ...fields } };
+	return { structuredContent: { ok: true, ...fields } as Structured };
 }
 
 /** Typed output of a call that failed as a whole, flagged as an error. */
@@ -173,7 +174,10 @@ export function failed<N extends ToolName>(
 	error: ToolError,
 	fields: Fields<N> = {} as Fields<N>,
 ) {
-	return { isError: true, structuredContent: { ok: false, error, ...fields } };
+	return {
+		isError: true,
+		structuredContent: { ok: false, error, ...fields } as Structured,
+	};
 }
 
 /** Hands out page text until the call's limit is used up. */

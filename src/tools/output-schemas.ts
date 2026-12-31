@@ -79,6 +79,9 @@ const page = object(
 		truncated: bool("True when content was cut to the size limit."),
 		responseId: text("Pass to aio-webresult."),
 		filePath: text("Where the full page was saved."),
+		staleSince: text(
+			"Set when the site could not be reached: the date of the older copy shown.",
+		),
 		error: toolError,
 	},
 );

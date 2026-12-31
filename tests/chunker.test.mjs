@@ -7,7 +7,7 @@ import {
 	formatChunksText,
 	maxTokenCount,
 } from "../src/chunker.ts";
-import { maybeChunkMarkdown } from "../src/tools/webfetch.ts";
+import { maybeChunkMarkdown } from "../src/tools/webfetch-text.ts";
 
 test("chunkMarkdown: returns empty array for empty input", () => {
 	assert.deepEqual(chunkMarkdown(""), []);

@@ -119,7 +119,7 @@ const OLD_PREFIX = String.raw`/^https?:\/\//i.test(`;
 test("F4: the fetch paths use the shared guard", async () => {
 	const { readFile } = await import("node:fs/promises");
 	const base = new URL("../src/", import.meta.url).pathname;
-	for (const f of ["tools/webfetch.ts", "tools/webpull.ts"]) {
+	for (const f of ["tools/webfetch-page.ts", "tools/webpull.ts"]) {
 		const src = await readFile(base + f, "utf8");
 		assert.ok(
 			src.includes("normalizeFetchTarget"),

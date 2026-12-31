@@ -25,12 +25,16 @@ import {
 	PULL_CONCURRENCY_CEILING,
 } from "../src/tools/webpull.ts";
 
-import { getRevalidationCandidate } from "../src/http-validators.ts";
+import {
+	getRevalidationCandidate,
+	refreshEntryOnNotModified,
+} from "../src/http-validators.ts";
 
 import {
 	sessionStore,
 	normalizeCacheKey,
 	getStoredContent,
+	storeContent,
 	SESSION_CACHE_TTL_MS,
 } from "../src/session-store.ts";
 
@@ -168,17 +172,34 @@ test("getRevalidationCandidate PEEKS without deleting (root-cause regression)", 
 	assert.ok(sessionStore.has(key), "entry must survive the peek for refresh");
 });
 
-test("contrast: getStoredContent DELETES an expired entry (why peek-first is required)", () => {
-	const url = "https://example.com/p5-get-deletes";
+test("reading an expired entry misses but keeps it for revalidation", () => {
+	const url = "https://example.com/p5-get-keeps";
 	seed(url, { timestamp: EXPIRED_TS(), etag: '"v1"' });
-	const key = normalizeCacheKey(url);
-	// getStoredContent treats expired as a miss and evicts the entry...
 	assert.equal(getStoredContent(url), null);
-	assert.equal(
-		sessionStore.has(key),
-		false,
-		"getStoredContent evicts expired entries",
-	);
-	// ...so calling it before the peek (the old code) left nothing to
-	// revalidate. getRevalidationCandidate must therefore peek, not get.
+	assert.ok(getRevalidationCandidate(url));
+});
+
+// Expired pages stay, so the store is usually full: updating a page must not
+// push out another one, and a page in use must not be the first to go.
+test("updating a page in a full store evicts nothing and makes it the newest", () => {
+	sessionStore.clear();
+	const page = (n) => `https://example.com/full-${n}`;
+	for (let n = 0; n < 100; n++) storeContent(page(n), "t", "v1");
+	storeContent(page(1), "t", "v2");
+	assert.ok(getStoredContent(page(0)), "nothing was evicted");
+	storeContent(page(100), "t", "v1");
+	storeContent(page(101), "t", "v1");
+	assert.equal(sessionStore.size, 100);
+	assert.equal(getStoredContent(page(1))?.content, "v2");
+	assert.equal(getStoredContent(page(2)), null);
+});
+
+test("a page the server confirmed is the newest again", () => {
+	sessionStore.clear();
+	const page = (n) => `https://example.com/confirmed-${n}`;
+	for (let n = 0; n < 100; n++) storeContent(page(n), "t", "v1");
+	refreshEntryOnNotModified(page(0));
+	storeContent(page(100), "t", "v1");
+	assert.ok(getStoredContent(page(0)));
+	assert.equal(getStoredContent(page(1)), null);
 });

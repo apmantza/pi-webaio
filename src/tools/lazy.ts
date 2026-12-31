@@ -10,19 +10,20 @@
  */
 
 import { runInCallContext } from "../call-context.ts";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type {
+	AgentToolResult,
+	ExtensionAPI,
+	ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
 import { redactSecrets } from "../redact.ts";
 import { OUTPUT_SCHEMAS, type ToolName } from "./output-schemas.ts";
+import type { ToolParams } from "./params.ts";
 
 type JsonSchema = Record<string, unknown>;
 type ToolArgs = Record<string, unknown>;
-type Update = (update: unknown) => void;
-type RenderCall = (args: unknown, theme: unknown) => unknown;
-type RenderResult = (
-	result: unknown,
-	options: unknown,
-	theme: unknown,
-) => unknown;
+type Update = (update: AgentToolResult<unknown>) => void;
+type RenderCall = NonNullable<ToolDefinition["renderCall"]>;
+type RenderResult = NonNullable<ToolDefinition["renderResult"]>;
 
 export type RegisteredTool = {
 	name: string;
@@ -32,7 +33,7 @@ export type RegisteredTool = {
 		params: unknown,
 		signal?: AbortSignal,
 		onUpdate?: Update,
-	) => Promise<unknown>;
+	) => Promise<AgentToolResult<unknown>>;
 	renderCall?: RenderCall;
 	renderResult?: RenderResult;
 };
@@ -496,13 +497,22 @@ export const lazyTools: LazyTool[] = [
 	},
 ];
 
-/** Shared metadata used by both the lazy pi wrappers and real registrations. */
-export const TOOL_METADATA: Record<
-	string,
-	Omit<LazyTool, "load" | "needsUserExtractors" | "needsCache"> & {
+type ToolMetadata = {
+	[N in ToolName]: Omit<
+		LazyTool,
+		"name" | "parameters" | "load" | "needsUserExtractors" | "needsCache"
+	> & {
+		name: N;
+		// The schemas are plain JSON Schema; this tells pi's types what they accept.
+		parameters: ToolDefinition["parameters"] & { "~unsafe": ToolParams[N] };
 		outputSchema: JsonSchema;
-	}
-> = Object.fromEntries(
+	};
+};
+
+/** Shared metadata used by both the lazy pi wrappers and real registrations. */
+// SAFETY: a test in sdk-host.test.mjs holds the schemas' names and required
+// parameters to `ToolParams`; their value types are kept in step by hand.
+export const TOOL_METADATA = Object.fromEntries(
 	lazyTools.map(
 		({
 			load: _load,
@@ -514,7 +524,7 @@ export const TOOL_METADATA: Record<
 			{ ...metadata, outputSchema: OUTPUT_SCHEMAS[metadata.name] },
 		],
 	),
-);
+) as unknown as ToolMetadata;
 
 function fallbackComponent(text: string): {
 	render(width: number): string[];
@@ -627,8 +637,8 @@ function registerLazyTool(
 	definition: LazyTool,
 	ready: Ready,
 ): void {
-	const metadata = TOOL_METADATA[definition.name];
-	if (!metadata) throw new Error(`Missing metadata for ${definition.name}`);
+	const metadata: Omit<ToolDefinition, "execute"> =
+		TOOL_METADATA[definition.name];
 	let runtime: RegisteredTool | undefined;
 	let loading: Promise<RegisteredTool> | undefined;
 
@@ -660,15 +670,15 @@ function registerLazyTool(
 				tool.execute(toolCallId, params, signal, onUpdate),
 			);
 		},
-		renderCall(args, theme) {
+		renderCall(args, theme, context) {
 			return (
-				runtime?.renderCall?.(args, theme) ??
+				runtime?.renderCall?.(args, theme, context) ??
 				fallbackComponent(fallbackCallText(definition.name, args, theme))
 			);
 		},
-		renderResult(result, options, theme) {
+		renderResult(result, options, theme, context) {
 			return (
-				runtime?.renderResult?.(result, options, theme) ??
+				runtime?.renderResult?.(result, options, theme, context) ??
 				fallbackComponent(fallbackResultText(result, options, definition.name))
 			);
 		},

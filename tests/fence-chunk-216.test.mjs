@@ -17,7 +17,7 @@ import assert from "node:assert";
 import test from "node:test";
 import { chunkMarkdown } from "../src/chunker.ts";
 import { findUnclosedFence } from "../src/prune-markdown.ts";
-import { applyQueryAnswerMode } from "../src/tools/webfetch.ts";
+import { applyQueryAnswerMode } from "../src/tools/webfetch-text.ts";
 
 /**
  * Real fence balance, not a marker count. Counting ``` lines and taking %2 is a proxy that

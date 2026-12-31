@@ -1,12 +1,15 @@
 import { contentBudget, failed, succeeded } from "./tool-result.ts";
 import { TOOL_METADATA } from "./lazy.ts";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type {
+	AgentToolResult,
+	ExtensionAPI,
+} from "@earendil-works/pi-coding-agent";
 import { getResult, listResults } from "../storage.ts";
 
 export function registerWebresultTool(pi: ExtensionAPI): void {
 	pi.registerTool({
 		...TOOL_METADATA["aio-webresult"],
-		async execute(_toolCallId: string, params: any): Promise<any> {
+		async execute(_toolCallId, params): Promise<AgentToolResult<unknown>> {
 			const stored = await getResult(params.id);
 			if (!stored) {
 				const recent = await listResults(undefined, 5);
@@ -17,6 +20,7 @@ export function registerWebresultTool(pi: ExtensionAPI): void {
 							text: `No result found for ID: ${params.id}\n\nRecent results:\n${recent.map((r) => `  - ${r.id}: ${r.url} (${r.source})`).join("\n") || "  (none)"}`,
 						},
 					],
+					details: undefined,
 					...failed(
 						"aio-webresult",
 						{
