@@ -28,7 +28,7 @@ import {
 	composeFetchText,
 	FRUGAL_PREVIEW_THRESHOLD_CHARS,
 	trimPreviewFrontmatter,
-} from "../src/tools/webfetch.ts";
+} from "../src/tools/webfetch-text.ts";
 import {
 	applyFormat,
 	createResultComponent,

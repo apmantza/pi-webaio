@@ -13,10 +13,6 @@ import {
 	MAX_LABEL_CHARS,
 } from "../src/hidden-content.ts";
 import { preCleanHtml, runLocalExtraction } from "../src/content.ts";
-import {
-	persistedMarkdown,
-	shouldAttemptRevalidation,
-} from "../src/tools/webfetch.ts";
 
 const RICH_HTML = `<html><body>
 <!-- build note: debug=true -->
@@ -284,39 +280,4 @@ test("inspectHiddenContent distinguishes clean inspection from missing HTML", ()
 		assert.equal(r.status, "not-inspected");
 		assert.match(r.section, /not inspected: no inline HTML source/);
 	}
-});
-
-test("reveal output is excluded from persistence and disables 304 revalidation", () => {
-	const base = "---\ntitle: x\n---\nbase";
-	const display = base + "\n\n[UNTRUSTED WEB CONTENT START]\n## Hidden content\n- x\n[UNTRUSTED WEB CONTENT END]";
-	assert.equal(
-		persistedMarkdown({
-			revealEnabled: true,
-			format: "markdown",
-			displayMarkdown: display,
-			baseMarkdown: base,
-		}),
-		base,
-	);
-	assert.equal(
-		persistedMarkdown({
-			revealEnabled: false,
-			format: "markdown",
-			displayMarkdown: display,
-			baseMarkdown: base,
-		}),
-		display,
-	);
-	assert.equal(
-		persistedMarkdown({
-			revealEnabled: true,
-			format: "html",
-			displayMarkdown: display,
-			baseMarkdown: base,
-		}),
-		display,
-	);
-	assert.equal(shouldAttemptRevalidation("auto", true), false);
-	assert.equal(shouldAttemptRevalidation("auto", false), true);
-	assert.equal(shouldAttemptRevalidation("browser", false), false);
 });

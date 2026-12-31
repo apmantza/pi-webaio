@@ -98,6 +98,22 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Fixed
 
+- **`aio-webfetch` answers an unchanged page properly.** When the server confirmed that an expired cached copy was
+  current, the reply said "saved to undefined" and ignored `format`, `start_index`, `max_length`, `interactive`, `out`,
+  `bypass` and the provider options. Calls with one of these now fetch the page.
+- **Expired copies are kept for what needs them**: asking the server whether a page changed, `diff`, and answering when a
+  page no longer loads. They were dropped within five minutes of expiring, so `diff` reported "No baseline cached".
+- **A page that stays down keeps its last good copy.** The copy shown in its place was saved as if it had just been
+  fetched, so the next failure showed a copy of the copy, with the wrong date.
+  The same is fixed for `prefetch` and `aio-webpull`, which now reports such a page as failed.
+- **Every view says when a page is an older copy**, with the reason and the date. The outline, the preview of a long page,
+  the AI summary and `budgetTokens` left it out. Scripts get the date as `staleSince`.
+- **Asking for part of a page no longer replaces the page.** With `start_index`, `max_length` or `interactive`, the cache
+  kept only what that call showed. The saved file now holds the whole page too.
+- **`compile` always packs whole pages**, also with `diff`, `start_index` or `max_length`.
+- **A page that cannot be saved no longer fails the whole batch.** The other pages are returned.
+- **`summarize` with a `query` no longer waits for an AI summary** that the answer never showed.
+- **A proxy address is no longer kept in a fetch result's details**, which pi saves; it can hold a password.
 - **One set of retry rules.** Page fetches now ask again after a 408 or 425, as they do after a 503. Parallel honours the
   `Retry-After` header. When GitHub asks for a wait of more than 10 seconds, the call fails with GitHub's answer instead of
   hanging, for up to an hour.

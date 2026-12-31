@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { composeFetchText } from "../src/tools/webfetch.ts";
+import { composeFetchText } from "../src/tools/webfetch-text.ts";
 import { finalizePullResult } from "../src/content.ts";
 
 const base = {

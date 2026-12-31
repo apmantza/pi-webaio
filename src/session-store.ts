@@ -142,8 +142,9 @@ export function getStoredContent(url: string): StoredContent | null {
 		return null;
 	}
 	if (Date.now() - entry.timestamp > SESSION_CACHE_TTL_MS) {
+		// Kept: revalidation, `diff` and the fallback for a page that no longer
+		// loads all need the old copy. The size cap bounds the store.
 		debug("cache", `miss (expired): ${url}`);
-		sessionStore.delete(key);
 		return null;
 	}
 	return loadStoredEntry(url, entry);
@@ -178,9 +179,10 @@ export function storeContent(
 	},
 ) {
 	const key = normalizeCacheKey(url);
-	pruneExpiredSessionEntries();
 	debug("cache", `store: ${url} (${content.length} chars)`);
 	// Enforce max size with simple LRU (delete oldest)
+	const existing = sessionStore.get(key);
+	sessionStore.delete(key); // stored again below, as the newest
 	while (sessionStore.size >= MAX_SESSION_CACHE_ENTRIES) {
 		const first = sessionStore.keys().next().value;
 		if (first !== undefined) sessionStore.delete(first);
@@ -190,7 +192,6 @@ export function storeContent(
 	// current vs previous. If the hash is unchanged we carry the existing
 	// baseline forward (a no-op re-store must not erase the diff baseline).
 	const contentHash = hashContent(content);
-	const existing = sessionStore.get(key);
 	const unchanged = existing?.contentHash === contentHash;
 	const previousContent = unchanged
 		? existing?.previousContent
@@ -232,14 +233,6 @@ function stripFrontmatter(raw: string): string {
 
 // ─── Session cache cleanup ─────────────────────────────────────────
 
-function pruneExpiredSessionEntries(now = Date.now()): void {
-	for (const [url, entry] of sessionStore) {
-		if (now - entry.timestamp > SESSION_CACHE_TTL_MS) {
-			sessionStore.delete(url);
-		}
-	}
-}
-
 function pruneExpiredSearchEntries(now = Date.now()): void {
 	for (const [query, entry] of searchCache) {
 		if (now - entry.timestamp > SEARCH_CACHE_TTL_MS) {
@@ -248,13 +241,8 @@ function pruneExpiredSearchEntries(now = Date.now()): void {
 	}
 }
 
-// Extends cleanup to every in-memory cache in this module so that if this
-// is ever wired up (e.g. behind SESSION_CACHE_CLEANUP_MS), it does the
-// full job. `summaryCache` self-bounds via BoundedMap so there's nothing
-// to expire there beyond its size cap; sweeping is a no-op unless entries
-// exceed the cap, which `.set` already prevents.
+// Pages stay past their TTL (see getStoredContent), and summaryCache bounds itself.
 export function cleanupSessionCache(): void {
-	pruneExpiredSessionEntries();
 	pruneExpiredSearchEntries();
 }
 
@@ -313,6 +301,8 @@ export function loadContentCacheFromDisk(): Promise<void> {
 				continue;
 			}
 
+			// Stored results hold what one call showed (a slice, hidden content).
+			if (full === join(root, "results")) continue;
 			if (st.isDirectory()) {
 				entries += await scan(full);
 			} else if (st.isFile() && name.endsWith(".md")) {

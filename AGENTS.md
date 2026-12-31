@@ -108,7 +108,9 @@ pi-webaio/
 │       ├── render-result.ts  ← TUI components (call/progress/result), markdownToText, applyFormat, secret redaction (v0.5.0)
 │       ├── fetch-error.ts    ← Phase-aware FetchError (31 codes × 10 phases × 7 categories) — the single error taxonomy shared by the pi tools, the MCP server, and the static fetch API (v0.5.0, v0.7.3)
 │       ├── utils.ts          ← Shared helpers: frontmatter, runInBatches, safeResolveInBaseTemp
-│       ├── webfetch.ts       ← aio-webfetch registration + execute (answer mode, budgetTokens, diff, localCheck)
+│       ├── webfetch.ts       ← aio-webfetch registration, progress, and one view per answer (page, cited passages, list, failure)
+│       ├── webfetch-page.ts  ← Fetches one page: source choice, 304 revalidation, saving, caching, diff; never throws
+│       ├── webfetch-text.ts  ← Pure text shaping for aio-webfetch: previews, answer mode, budgets, chunks
 │       ├── webcontent.ts     ← aio-webcontent registration (content-hash dedup, diff mode)
 │       ├── webresult.ts      ← aio-webresult registration
 │       ├── websearch.ts      ← aio-websearch registration (googleStatus surfacing)
@@ -137,7 +139,6 @@ pi-webaio/
 │   ├── fingerprint-diagnostics.mjs ← Opt-in live TLS/SannySoft/CreepJS diagnostics
 │   └── diagnose-backends.mjs ← Opt-in backend doctor: probes gh CLI / Playwright / Chrome (offline) + search engines / Jina (--live)
 ├── types/
-│   ├── pi-coding-agent.d.ts  ← Minimal ExtensionAPI type declaration
 │   └── playwright.d.ts       ← Playwright type stub (optional dep)
 ├── tests/                    ← `test:all` runs every `*.test.mjs` here except `mcp-server`, which needs `dist/`
 ├── tsconfig.json             ← Lint config (noEmit, strict, ES2022)
@@ -428,7 +429,7 @@ The bypass flag is **opt-in** — a normal `aio-webfetch(url)` still gets the re
 - Uses `import type { ExtensionAPI } from "@earendil-works/pi-coding-agent"`
 - Tools registered via `pi.registerTool()` with typebox parameter schemas
 - Custom `renderCall` / `renderResult` for TUI rendering
-- Type augmentations in `types/pi-coding-agent.d.ts`
+- pi's own types (devDependencies) check the registrations; `TOOL_METADATA` ties each tool's `params` to `src/tools/params.ts`. `prepare` only emits (`--noCheck`), so installs need none of them
 
 ## Recent Changes
 

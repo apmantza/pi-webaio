@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import {
 	applyQueryAnswerMode,
 	DEFAULT_TOP_CHUNKS,
-} from "../src/tools/webfetch.ts";
+} from "../src/tools/webfetch-text.ts";
 
 // ─── Helper ──────────────────────────────────────────────────────────
 

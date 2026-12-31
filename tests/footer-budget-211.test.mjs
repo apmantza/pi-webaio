@@ -13,7 +13,7 @@ import test from "node:test";
 import { applyTokenBudget } from "../src/prune-markdown.ts";
 import { registerWebcontentTool } from "../src/tools/webcontent.ts";
 import { storeContent } from "../src/session-store.ts";
-import { composeBudgetedFetchText } from "../src/tools/webfetch.ts";
+import { composeBudgetedFetchText } from "../src/tools/webfetch-text.ts";
 import { estimateTokens } from "../src/token-count.ts";
 
 const BODY =

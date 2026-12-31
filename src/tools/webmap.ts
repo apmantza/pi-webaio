@@ -1,6 +1,9 @@
 import { failed, succeeded, toolErrorFrom } from "./tool-result.ts";
 import { TOOL_METADATA } from "./lazy.ts";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type {
+	AgentToolResult,
+	ExtensionAPI,
+} from "@earendil-works/pi-coding-agent";
 import { smartFetch, getLatestChromeProfile, DEFAULT_OS } from "../fetch.ts";
 import { discover } from "../discovery.ts";
 import {
@@ -17,7 +20,7 @@ const MAX_LISTED = 100;
 export function registerWebmapTool(pi: ExtensionAPI): void {
 	pi.registerTool({
 		...TOOL_METADATA["aio-webmap"],
-		async execute(_toolCallId, params) {
+		async execute(_toolCallId, params): Promise<AgentToolResult<unknown>> {
 			const url = normalizeInputUrl(params.url);
 
 			const max = params.max ?? 100;

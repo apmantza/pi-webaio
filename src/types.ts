@@ -103,9 +103,10 @@ export interface PullResult {
 	httpValidators?: { etag?: string; lastModified?: string };
 	/** True when this result was served from the session cache after a hard
 	 * network failure (stale-on-failure); staleDate is the YYYY-MM-DD the
-	 * cached copy was stored. */
+	 * cached copy was stored, staleReason the failure. */
 	stale?: boolean;
 	staleDate?: string;
+	staleReason?: string;
 }
 
 export type ScrapeMode = "fast" | "fingerprint" | "browser" | "auto";

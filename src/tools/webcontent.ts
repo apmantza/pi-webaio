@@ -1,6 +1,9 @@
 import { contentBudget, failed, succeeded } from "./tool-result.ts";
 import { TOOL_METADATA } from "./lazy.ts";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type {
+	AgentToolResult,
+	ExtensionAPI,
+} from "@earendil-works/pi-coding-agent";
 import { getStoredContent } from "../session-store.ts";
 import { applyTokenBudget, trimToTokenBudget } from "../prune-markdown.ts";
 import { estimateTokens } from "../token-count.ts";
@@ -98,7 +101,7 @@ const _PRUNE_CACHE_MAX = 64;
 export function registerWebcontentTool(pi: ExtensionAPI): void {
 	pi.registerTool({
 		...TOOL_METADATA["aio-webcontent"],
-		async execute(_toolCallId: string, params: any): Promise<any> {
+		async execute(_toolCallId, params): Promise<AgentToolResult<unknown>> {
 			const stored = getStoredContent(params.url);
 			if (!stored) {
 				return {

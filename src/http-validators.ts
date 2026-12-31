@@ -96,6 +96,8 @@ export function refreshEntryOnNotModified(
 	const entry = sessionStore.get(key);
 	if (!entry) return;
 	entry.timestamp = Date.now();
+	sessionStore.delete(key); // back in as the newest, the last to be evicted
+	sessionStore.set(key, entry);
 	if (newValidators?.etag !== undefined) entry.etag = newValidators.etag;
 	if (newValidators?.lastModified !== undefined)
 		entry.lastModified = newValidators.lastModified;
@@ -115,13 +117,8 @@ export function hasValidators(entry: StoredContent): boolean {
  * (ETag / Last-Modified). Returns null otherwise (absent, still fresh, or
  * no validators to revalidate with).
  *
- * IMPORTANT (P5): this PEEKS the raw entry without applying TTL eviction.
- * The expired entry is precisely the one we want to revalidate with a cheap
- * conditional 304 request instead of a full re-fetch. Calling
- * `getStoredContent()` first would delete that expired entry as a side
- * effect and make revalidation impossible — the tool layer used to do
- * exactly that, which silently turned the conditional-request path into
- * dead code. Always peek, never get, when deciding whether to revalidate.
+ * It peeks: `getStoredContent()` answers null for exactly the expired entries
+ * wanted here.
  */
 export function getRevalidationCandidate(url: string): StoredContent | null {
 	const entry = peekStoredContent(url);

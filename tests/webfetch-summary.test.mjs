@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import {
 	buildCompactJsonPreview,
 	buildDeterministicSummary,
-} from "../src/tools/webfetch.ts";
+} from "../src/tools/webfetch-text.ts";
 import { MAX_PREVIEW_CHARS } from "../src/content.ts";
 
 test("buildDeterministicSummary: returns empty string for empty input", () => {

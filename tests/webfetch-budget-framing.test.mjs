@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { composeFetchText } from "../src/tools/webfetch.ts";
+import { composeFetchText } from "../src/tools/webfetch-text.ts";
 import { applyTokenBudget } from "../src/prune-markdown.ts";
 import { contentBudgetForFraming } from "../src/tools/utils.ts";
 import { estimateTokens } from "../src/token-count.ts";
@@ -55,7 +55,7 @@ test("without the reserve the ceiling is breached (documents the defect)", () =>
 // Independent review dlg-4e01c1e1 on #169 found my framing fix covered ONE of two sites
 // and left the framing itself unbounded. Both are pinned here through the single seam both
 // paths now use, so neither can drift back.
-import { composeBudgetedFetchText } from "../src/tools/webfetch.ts";
+import { composeBudgetedFetchText } from "../src/tools/webfetch-text.ts";
 
 const LONG_PATH =
 	"/tmp/pi-webaio/" +

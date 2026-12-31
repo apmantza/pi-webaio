@@ -382,6 +382,14 @@ export function registerWebpullTool(pi: ExtensionAPI): void {
 						await losePage(pageUrl, result.error ?? "Unknown error");
 						return;
 					}
+					// A pull is of the site as it is now, so an older copy is a failure.
+					if (result.stale) {
+						await losePage(
+							pageUrl,
+							`could not load the page (${result.staleReason})`,
+						);
+						return;
+					}
 
 					const page: Page = {
 						url: result.url!,

@@ -126,8 +126,8 @@ function researchOutput(run: {
 export function registerWebresearchTool(pi: ExtensionAPI): void {
 	pi.registerTool({
 		...TOOL_METADATA["aio-webresearch"],
-		async execute(_toolCallId, params: any, _signal, onUpdate) {
-			const query: string = params.query;
+		async execute(_toolCallId, params, _signal, onUpdate) {
+			const { query } = params;
 			const startedAt = new Date();
 			const shouldWrite = params.writeBundle !== false;
 			const maxSources = clampMaxSources(params.maxSources);
@@ -150,6 +150,7 @@ export function registerWebresearchTool(pi: ExtensionAPI): void {
 						text: `Researching "${query}" across ${allQueries.length} quer${allQueries.length === 1 ? "y" : "ies"}...`,
 					},
 				],
+				details: undefined,
 			});
 
 			// ── 1. Fan out search ────────────────────────────────────────────
@@ -193,6 +194,7 @@ export function registerWebresearchTool(pi: ExtensionAPI): void {
 						text: `Fetching top ${toFetch.length} of ${ranked.length} ranked source(s)...`,
 					},
 				],
+				details: undefined,
 			});
 
 			const fetched: FetchedSourceRecord[] = await runInBatches(

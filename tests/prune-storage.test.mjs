@@ -28,12 +28,12 @@ import assert from "node:assert/strict";
 import {
 	splitPrunedDisplay,
 	displayBodyForFormat,
-} from "../src/tools/webfetch.ts";
+} from "../src/tools/webfetch-text.ts";
 import { summarizeResults } from "../src/tools/utils.ts";
 import { estimateTokens } from "../src/token-count.ts";
 import { registerWebfetchTool } from "../src/tools/webfetch.ts";
 import { getStoredContent, normalizeCacheKey, sessionStore } from "../src/session-store.ts";
-import { maybeChunkMarkdown } from "../src/tools/webfetch.ts";
+import { maybeChunkMarkdown } from "../src/tools/webfetch-text.ts";
 
 // ─── Pure seam: the storage/display split ─────────────────────────────
 

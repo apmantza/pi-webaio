@@ -26,7 +26,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { chunkMarkdown } from "../src/chunker.ts";
-import { applyQueryAnswerMode } from "../src/tools/webfetch.ts";
+import { applyQueryAnswerMode } from "../src/tools/webfetch-text.ts";
 
 const SENTINEL = "ZZTAILSENTINEL unique tail phrase that must appear once";
 

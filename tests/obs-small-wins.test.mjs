@@ -1,65 +1,17 @@
 // ─── Tests for the observability "small wins" ──────────────────────
-// Covers the P1 batch defensive backstops (src/tools/webfetch.ts) and the
+// Covers the P1 batch error labels (src/tools/webfetch-text.ts) and the
 // P6 user-vertical load-failure warning (src/verticals/registry.ts) from
 // docs/observability-gaps.md. All tests are offline and deterministic.
 
 import assert from "node:assert";
 import test from "node:test";
 
-import {
-	backfillMissingResults,
-	detectErrorMisattribution,
-} from "../src/tools/webfetch.ts";
+import { detectErrorMisattribution } from "../src/tools/webfetch-text.ts";
 import {
 	initUserExtractors,
 	getUserExtractors,
 } from "../src/verticals/registry.ts";
 import { fetchBuffer } from "../src/fetch.ts";
-
-// ─── P1(a): backfillMissingResults ─────────────────────────────────
-
-test("backfillMissingResults: all slots present → unchanged", () => {
-	const targets = ["https://a.example/", "https://b.example/"];
-	const results = [
-		{ ok: true, url: "https://a.example/", title: "A" },
-		{ ok: false, url: "https://b.example/", error: "boom" },
-	];
-	const out = backfillMissingResults(results, targets);
-	assert.strictEqual(out.length, targets.length);
-	assert.deepStrictEqual(out, results);
-});
-
-test("backfillMissingResults: one undefined slot → explicit error for that target", () => {
-	const targets = ["https://a.example/", "https://b.example/"];
-	const results = [
-		{ ok: true, url: "https://a.example/", title: "A" },
-		undefined,
-	];
-	const out = backfillMissingResults(results, targets);
-	assert.strictEqual(out.length, targets.length);
-	assert.strictEqual(out[0].ok, true);
-	assert.strictEqual(out[1].ok, false);
-	assert.strictEqual(out[1].url, "https://b.example/");
-	assert.match(out[1].error, /no result recorded/);
-});
-
-test("backfillMissingResults: length always === targets.length", () => {
-	const targets = [
-		"https://a.example/",
-		"https://b.example/",
-		"https://c.example/",
-	];
-	// Shorter results array (a URL was dropped entirely).
-	const out = backfillMissingResults(
-		[{ ok: true, url: "https://a.example/" }],
-		targets,
-	);
-	assert.strictEqual(out.length, targets.length);
-	assert.strictEqual(out[1].ok, false);
-	assert.strictEqual(out[1].url, "https://b.example/");
-	assert.strictEqual(out[2].ok, false);
-	assert.strictEqual(out[2].url, "https://c.example/");
-});
 
 // ─── P1(b): detectErrorMisattribution ──────────────────────────────
 
