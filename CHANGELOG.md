@@ -6,6 +6,14 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Added
 
+### Changed
+
+### Fixed
+
+## [1.3.0] - 2026-12-31
+
+### Added
+
 - **`pi-webaio/sdk` for hosts and scripts.** The package now exports its SDK. `callTool()` runs any tool
   and returns typed data: `ok`, the fields, and on failure `error { code, message, retryable }`. Tool
   names, parameters and results are typed, and `listTools()` publishes each result's JSON Schema. A host
