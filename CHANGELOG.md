@@ -17,6 +17,11 @@ All notable changes to pi-webaio will be documented in this file.
   switches and options, service keys lie in Pi Roam's encrypted vault and never reach an agent, and calls show as cards
   in the transcript. Needs Pi Roam 1.12 or newer. See `roam/README.md`.
 
+- **The MCP server does what pi does.** A failed call is flagged as an error, cancelling a call stops its work,
+  clients that ask get progress, and the tools' usage guidelines reach the client as server instructions. Typed
+  results are there with `PI_WEBAIO_MCP_STRUCTURED=1`; they are off by default because some clients show them to the
+  model instead of the text.
+
 - **Typed results in pi's code mode.** Scripts run by pi's `codemode` tool call `tools.aio_websearch(...)`,
   `tools.aio_webfetch(...)` and the other six and get those same fields instead of the text written for the
   model.
@@ -67,6 +72,11 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Changed
 
+- **The SDK, MCP server and CLI check arguments, as pi does.** A search without a `query` used to search the web for
+  "undefined". Arguments that do not fit a tool's schema now fail with `invalid_option` and the argument's name.
+  Numbers and booleans sent as text are converted. `null` counts as not given, and so does an empty
+  text for an option it does not fit. `goggles` takes a list of rules, as its code always did. `pi-webaio-cli` exits with 2.
+
 - **Failed calls are marked as errors in pi.** A fetch, search or research call that got nothing because it
   failed used to look like a normal result that contained an error message. The text is the same.
 
@@ -75,6 +85,10 @@ All notable changes to pi-webaio will be documented in this file.
   does not count the interrupted ones as failures, so the next pull fetches them.
 
 ### Fixed
+
+- **A resumed `aio-webpull` counts to its own total.** Progress included pages from the earlier run in the total but
+  not in the count, and said nothing about a page it gave up on. A page that could not be saved to disk is now
+  reported as failed; the result left it out.
 
 - **A failed TinyFish or Parallel search is reported as failed.** Both were shown as "returned 0 results"
   when the request was rejected, rate-limited or never answered.

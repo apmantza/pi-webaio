@@ -29,7 +29,7 @@ Registered pi tools and parameters provided by pi-webaio.
 | `reddit`  | `boolean` | `false` | Also search Reddit via headless Chrome CDP. Opt-in since v1.0.1 — pass `reddit: true` to include the Reddit lane. |
 | `compact` | `boolean` | `false` | One line per result (`title — url [sourceType]`), no snippet. For URL scouting.   |
 | `prefetch`| `boolean \| number` | `false` | Opt-in speculative prefetch: background-fetch the top result URLs into the session cache. `true` prefetches the top 3, or pass a number. |
-| `goggles` | `string \| object` | — | Rerank results additively. Built-in presets: `docs-first`, `research`, `news-balanced`; or a path / inline-JSON / object of custom rules. |
+| `goggles` | `string \| object \| object[]` | — | Rerank results additively. Built-in presets: `docs-first`, `research`, `news-balanced`; or a path / inline-JSON / object of custom rules. |
 | `source`  | `"github" \| "reddit" \| "x" \| "grep.app"` | — | Search a platform's own index instead of the open web. When set, cross-engine search, Google, and the bonus lanes are skipped. `grep.app` is keyless public code search. |
 | `type`    | `"repositories" \| "issues" \| "code" \| "posts"` | `repositories` (github) | Result shape for the chosen `source`. `code` requires GitHub authentication. |
 | `subreddit` | `string` | — | Scope for `source: "reddit"` (with or without `r/`). Enables the keyless Arctic Shift archive fallback when the CDP lane is unavailable or blocked. |
@@ -153,6 +153,6 @@ Reading a single X post is different from searching X: `aio-webfetch` on an
 | ------------- | ---------- | ------- | ------------------------------------------------------------------------------------------------- |
 | `query`       | `string`   | —       | Primary research question or topic.                                                              |
 | `queries`     | `string[]` | —       | Optional agent-supplied sub-queries fanned out alongside `query` (capped at 6 total).             |
-| `maxSources`  | `number`   | `6`     | Max ranked sources to fetch and include in the bundle. Clamped to 3-12.                           |
+| `maxSources`  | `number`   | `6`     | Max ranked sources to fetch and include in the bundle. From 3 to 12.                              |
 | `outDir`      | `string`   | `.pi/webaio-research/<timestamp>_<slug>/` | Output directory for the bundle, resolved relative to cwd.                  |
 | `writeBundle` | `boolean`  | `true`  | Write the bundle to disk. Set `false` to only search/fetch/rank in memory.                        |

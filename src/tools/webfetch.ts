@@ -5,6 +5,7 @@ import {
 	succeeded,
 	toolErrorFrom,
 	type ToolError,
+	InvalidArgumentsError,
 } from "./tool-result.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -1171,7 +1172,7 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 			// works and takes precedence when both are given (unchanged).
 			const targets: string[] = resolveFetchTargets(params.url, params.urls);
 			if (!targets.length) {
-				throw new Error("Provide either 'url' or 'urls'");
+				throw new InvalidArgumentsError("Provide either 'url' or 'urls'");
 			}
 
 			const browser = (params.browser as string) ?? getLatestChromeProfile();
@@ -1973,6 +1974,13 @@ export function registerWebfetchTool(pi: ExtensionAPI): void {
 								hidden: hiddenItems,
 								hiddenStatus,
 							};
+						},
+						// A page of a batch counts as completed when it is, not when all
+						// are. A single URL is marked below, after its summary.
+						(idx, result) => {
+							if (result.ok && targets.length > 1) {
+								updateItem(idx, { status: "done", progress: 1 });
+							}
 						},
 					);
 				} catch (thrown) {

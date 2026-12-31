@@ -26,8 +26,6 @@ const TESTS = join(ROOT, "tests");
 const OPT_IN = new Map([
 	// Hits the network to build dist via the real `prepare` path.
 	["prepare.test.mjs", "live npm install path; network-blocked in CI sandboxes"],
-	// Drives the MCP stdio server as a child process; owns its own harness.
-	["mcp-server.test.mjs", "run by its own `test:mcp` script"],
 	// Opt-in live probes: they contact external services and must not gate a PR.
 	["fingerprint.test.mjs", "opt-in live TLS diagnostics"],
 	["jina-envelope.test.mjs", "opt-in live Jina probe"],

@@ -2,7 +2,7 @@
 /**
  * pi-webaio MCP server entry point.
  *
- * Runs a stdio MCP server that exposes all seven aio-* tools to any MCP
+ * Runs a stdio MCP server that exposes all eight aio-* tools to any MCP
  * client (Claude Code, Claude Desktop, etc.) without requiring the pi
  * coding-agent runtime.
  *
