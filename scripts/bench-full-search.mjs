@@ -154,7 +154,7 @@ if (IS_MAIN) {
 	const samples = Number.parseInt(flagArgs[1] ?? "10", 10);
 	// Optional spacing (ms) between samples. Real aio-websearch calls are spaced
 	// by user thinking time; zero-spacing bursts trigger engine rate-limiting
-	// (Brave 429, reddit cooldown) and the 10-min search cache, which distorts
+	// (HTTP 429, reddit cooldown) and the 10-min search cache, which distorts
 	// the numbers. Pass e.g. 4000 to simulate steady-state usage.
 	const spacingMs = Number.parseInt(flagArgs[2] ?? "0", 10);
 	// Positional queries (args 4+) still work so no existing invocation breaks; `--`

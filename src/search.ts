@@ -11,7 +11,7 @@ import {
 	throwIfAborted,
 } from "./call-context.ts";
 import { resolveBraveConfigKey } from "./config.ts";
-import { providerFetch } from "./provider-transport.ts";
+import { providerAvailable, providerFetch } from "./provider-transport.ts";
 import { smartFetch } from "./fetch.ts";
 import { storeSearchResults, getCachedSearch } from "./session-store.ts";
 import {
@@ -43,8 +43,7 @@ const GOOGLE_HEALTH_COOLDOWN_MS = 60 * 1000; // 1 min vs 10 min — quick retry 
 /**
  * Per-engine deadline — tightened 4.5s→3.5s after HTTP tier proved
  * healthy at ~1.3s p50 (Yahoo ~1.5s). Saves ~1s tail when one engine
- * 429s, still well under 7s cap. Brave is the usual straggler; 3.5s
- * retains its 95th percentile.
+ * 429s, still well under 7s cap.
  */
 export const ENGINE_DEADLINE_MS = 3500;
 
@@ -369,76 +368,6 @@ function parseBingResults(html: string): SearchResult[] {
 	return results;
 }
 
-export function parseBraveResults(html: string): SearchResult[] {
-	const results: SearchResult[] = [];
-
-	let pos = 0;
-	while (pos < html.length) {
-		const dataAttr = html.indexOf('data-type="web"', pos);
-		if (dataAttr === -1) break;
-
-		const divStart = html.lastIndexOf("<div", dataAttr);
-		if (divStart === -1) {
-			pos = dataAttr + 1;
-			continue;
-		}
-
-		let depth = 0;
-		let divEnd = -1;
-		for (let i = divStart + 4; i < html.length; i++) {
-			if (html.slice(i, i + 4) === "<div") {
-				depth++;
-				i += 3;
-			}
-			if (html.slice(i, i + 5) === "</div") {
-				if (depth === 0) {
-					divEnd = i + 5;
-					break;
-				}
-				depth--;
-				i += 4;
-			}
-		}
-
-		if (divEnd === -1) {
-			pos = dataAttr + 1;
-			continue;
-		}
-
-		const block = html.slice(divStart, divEnd + 1);
-
-		const urlMatch = block.match(/href="(https?:\/\/[^"]+)"/);
-		if (!urlMatch) {
-			pos = divEnd + 1;
-			continue;
-		}
-		const url = urlMatch[1]!;
-
-		const titleMatch = block.match(/search-snippet-title[^>]*>([^<]+)<\/div>/);
-		const title =
-			titleMatch?.[1]?.trim() || block.match(/title="([^"]+)"/)?.[1]?.trim() || "";
-
-		const gsMatch = block.match(
-			/generic-snippet[^>]*>[\s\S]*?content[^>]*>([\s\S]*?)<\/div>/,
-		);
-		const snippet = gsMatch
-			? gsMatch[1]!
-					.replace(/<![^>]*-->/g, "")
-					.replace(/[<>]/g, "")
-					.replace(/\s+/g, " ")
-					.trim()
-			: "";
-
-		if (url && title) {
-			results.push({ title, url, snippet, domain: extractDomain(url) });
-		}
-
-		pos = divEnd + 1;
-	}
-
-	return results;
-}
-
 /** Parse a Brave Search API response (`web.results`); malformed entries are skipped. */
 export function parseBraveApiResults(json: string): SearchResult[] {
 	let items: unknown;
@@ -475,22 +404,15 @@ async function fetchBraveThroughHost(
 	return { status: res.status, text: await res.text() };
 }
 
-/**
- * The Brave engine: the Search API when a key is configured, otherwise the
- * public results page. A failing API call is reported, not retried as a scrape,
- * so a bad key or used-up credit stays visible.
- */
+/** True when Brave can be searched: its results page refuses programs, so only with a key. */
+export function braveAvailable(): boolean {
+	return providerAvailable("brave");
+}
+
+/** The Brave engine: the Search API. Only for when `braveAvailable()`. */
 function braveEngine(encodedQuery: string) {
 	const { providers } = currentContext();
-	const hostKeyed = providers?.has("brave") === true;
 	const apiKey = providers ? null : resolveBraveConfigKey();
-	if (!hostKeyed && !apiKey) {
-		return {
-			id: "brave" as const,
-			url: `https://search.brave.com/search?q=${encodedQuery}`,
-			parser: parseBraveResults,
-		};
-	}
 	return {
 		id: "brave" as const,
 		url: `https://api.search.brave.com/res/v1/web/search?q=${encodedQuery}&count=20&result_filter=web&text_decorations=false`,
@@ -499,7 +421,7 @@ function braveEngine(encodedQuery: string) {
 			...(apiKey ? { "X-Subscription-Token": apiKey } : {}),
 		},
 		parser: parseBraveApiResults,
-		...(hostKeyed ? { fetch: fetchBraveThroughHost } : {}),
+		...(providers ? { fetch: fetchBraveThroughHost } : {}),
 	};
 }
 
@@ -1377,7 +1299,7 @@ export async function searchWeb(
 			url: `https://html.duckduckgo.com/html/?q=${encoded}`,
 			parser: parseDuckDuckGoResults,
 		},
-		braveEngine(encoded),
+		...(braveAvailable() ? [braveEngine(encoded)] : []),
 		{
 			id: "yahoo" as const,
 			url: `https://search.yahoo.com/search?p=${encoded}&region=us&lang=en`,

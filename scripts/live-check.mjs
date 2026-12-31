@@ -86,7 +86,11 @@ export async function check(search) {
 			missed.push(site);
 		}
 	}
-	const engines = ENGINES.map((id) => ({
+	// Brave needs a key, which the weekly run does not have: skipped every time, it is not judged.
+	const asked = ENGINES.filter(
+		(id) => id !== "brave" || answers.some((one) => one.engines?.brave?.status !== "skipped"),
+	);
+	const engines = asked.map((id) => ({
 		name: id,
 		...judgeEngine(answers.map((one) => one.engines?.[id])),
 	}));
@@ -96,7 +100,7 @@ export async function check(search) {
 		{
 			name: "an engine answers",
 			verdict: working > 0 ? "works" : "broken",
-			why: `${working} of ${ENGINES.length}`,
+			why: `${working} of ${asked.length}`,
 		},
 		{
 			name: "well-known sites are found",

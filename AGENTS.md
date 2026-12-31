@@ -59,7 +59,7 @@ This file holds rules and traps only. Do not add what is recorded elsewhere:
 - **`dist/` is not committed.** `prepare` builds it on every install, and fetches the compiler with npx when dev dependencies are absent, as in pi's git installs. Without that, `main` points at nothing (#100).
 - **`bin/chrome-profile.mjs` and `src/chrome-profile.ts` are twins**; `tests/chrome-profile.test.mjs` fails when they differ.
 - **A warm browser keeps Node running.** A script that fetches or searches calls `closeBrowser()`. The weekly benchmark once hung for 6 hours each time.
-- **Engines treat addresses differently.** Reddit refuses most servers and Brave limits quickly. Check a "no results" report with `npm run check:live` before changing a parser.
+- **Engines treat addresses differently.** Reddit refuses most servers. Brave's results page refuses programs with a captcha, so Brave runs only with an API key. Check a "no results" report with `npm run check:live` before changing a parser.
 
 ## Testing
 

@@ -51,7 +51,7 @@ export function providerAvailable(
 	const { providers } = currentContext();
 	return providers
 		? providers.has(provider)
-		: PROVIDERS[provider].resolveKey() !== null;
+		: Boolean(PROVIDERS[provider].resolveKey());
 }
 
 /** Statuses for which the platform refuses to build a Response with a body. */

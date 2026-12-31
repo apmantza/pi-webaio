@@ -18,7 +18,7 @@ const search =
 	async ({ query, source }) => ({
 		ok: true,
 		results: [{ url: source ? "https://github.com/a/b" : url(query) }],
-		engines: { ddg: ok, brave: ok, yahoo: ok, bing: ok, google: ok, ...engines },
+		engines: { ddg: ok, brave: { status: "skipped" }, yahoo: ok, bing: ok, google: ok, ...engines },
 	});
 const broken = (rows) => rows.filter((row) => row.verdict === "broken").map((row) => row.name);
 
@@ -26,13 +26,21 @@ test("all well: nothing is broken", async () => {
 	assert.deepEqual(broken(await check(search())), []);
 });
 
+// Recurrence prevented: Brave without a key would fail every weekly run; with one, a new API format would pass.
+test("Brave is judged only when it has a key", async () => {
+	const named = async (brave) => (await check(search({ engines: { brave } }))).find((row) => row.name === "brave");
+	assert.equal(await named({ status: "skipped" }), undefined);
+	assert.equal((await named({ status: "empty", count: 0 })).verdict, "broken");
+	assert.equal((await named(ok)).verdict, "works");
+});
+
 // Recurrence prevented: Yahoo changed its layout and gave no results, unnoticed until someone looked.
 test("an engine that answers with nothing is broken, one that refuses is not", async () => {
 	const rows = await check(
-		search({ engines: { yahoo: { status: "empty", count: 0 }, brave: { status: "quota" } } }),
+		search({ engines: { yahoo: { status: "empty", count: 0 }, bing: { status: "quota" } } }),
 	);
 	assert.deepEqual(broken(rows), ["yahoo"]);
-	assert.equal(rows.find((row) => row.name === "brave").verdict, "refused");
+	assert.equal(rows.find((row) => row.name === "bing").verdict, "refused");
 });
 
 test("an engine is refused only when every answer was a refusal", () => {
@@ -49,7 +57,7 @@ test("an engine is refused only when every answer was a refusal", () => {
 
 test("refusals fail the run only when no engine answered: nothing was checked then", async () => {
 	const no = { status: "timeout" };
-	const all = { ddg: no, brave: no, yahoo: no, google: no };
+	const all = { ddg: no, brave: { status: "skipped" }, yahoo: no, google: no };
 	assert.deepEqual(broken(await check(search({ engines: all }))), []);
 	const none = async ({ source }) =>
 		source

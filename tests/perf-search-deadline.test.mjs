@@ -9,7 +9,7 @@ import {
 
 // ─── Per-engine deadline (P3) ──────────────────────────────────────
 // `searchWeb` used to await ALL four engines via `Promise.all` with no
-// per-engine deadline, so one stalled / rate-limited engine (a Brave HTTP 429
+// per-engine deadline, so one stalled / rate-limited engine (an HTTP 429
 // stuck in fetchWithRetry's backoff) bounded the whole merge — measured 8.5s
 // vs ~1.3s normal. These tests inject a mock fetch via `searchWeb`'s
 // `fetchFn` option and a short `engineDeadlineMs` to prove, fully offline,
@@ -27,7 +27,6 @@ const DDG_HTML =
 // by rankEngines is irrelevant to the test).
 function idForUrl(url) {
 	if (url.includes("duckduckgo")) return "ddg";
-	if (url.includes("brave")) return "brave";
 	if (url.includes("yahoo")) return "yahoo";
 	if (url.includes("bing")) return "bing";
 	return null;
@@ -85,7 +84,7 @@ test("a stalled engine is cut off at the deadline; the merge completes promptly 
 	resetEngineHealth();
 	const fetchFn = makeFetchFn({
 		ddg: { delayMs: 10, text: DDG_HTML }, // fast, ok
-		brave: { neverResolve: true }, // stalls forever
+		yahoo: { neverResolve: true }, // stalls forever
 	});
 	const start = Date.now();
 	const r = await searchWeb("deadline-stalled-engine-probe", undefined, {
@@ -104,11 +103,11 @@ test("a stalled engine is cut off at the deadline; the merge completes promptly 
 	assert.strictEqual(r.ddgCount, 1);
 	assert.strictEqual(r.engineStatus.ddg.status, "ok");
 	// The stalled engine is recorded as a timeout, not hung / not empty.
-	assert.strictEqual(r.engineStatus.brave.status, "timeout");
-	assert.strictEqual(r.engineStatus.brave.count, 0);
+	assert.strictEqual(r.engineStatus.yahoo.status, "timeout");
+	assert.strictEqual(r.engineStatus.yahoo.count, 0);
 	assert.ok(
-		r.engineStatus.brave.latencyMs >= 200,
-		`timeout latency should reflect the deadline, got ${r.engineStatus.brave.latencyMs}ms`,
+		r.engineStatus.yahoo.latencyMs >= 200,
+		`timeout latency should reflect the deadline, got ${r.engineStatus.yahoo.latencyMs}ms`,
 	);
 });
 
@@ -131,7 +130,7 @@ test("a 429 engine fails fast and is recorded as quota, not hung", async () => {
 	resetEngineHealth();
 	const fetchFn = makeFetchFn({
 		ddg: { delayMs: 5, text: DDG_HTML },
-		brave: { delayMs: 10, status: 429, text: "rate limit exceeded" },
+		yahoo: { delayMs: 10, status: 429, text: "rate limit exceeded" },
 	});
 	const start = Date.now();
 	const r = await searchWeb("deadline-429-failfast-probe", undefined, {
@@ -140,8 +139,8 @@ test("a 429 engine fails fast and is recorded as quota, not hung", async () => {
 	});
 	const elapsed = Date.now() - start;
 
-	assert.strictEqual(r.engineStatus.brave.status, "quota");
-	assert.strictEqual(r.engineStatus.brave.count, 0);
+	assert.strictEqual(r.engineStatus.yahoo.status, "quota");
+	assert.strictEqual(r.engineStatus.yahoo.count, 0);
 	assert.ok(elapsed < 1000, `429 should fail fast, took ${elapsed}ms`);
 });
 
@@ -151,7 +150,7 @@ test("a slow engine that exceeds the deadline is recorded as timeout (429 retry 
 	// arrives after the deadline, so the cutoff must win and record `timeout`.
 	const fetchFn = makeFetchFn({
 		ddg: { delayMs: 5, text: DDG_HTML },
-		brave: { delayMs: 1200, status: 429, text: "rate limit exceeded" },
+		yahoo: { delayMs: 1200, status: 429, text: "rate limit exceeded" },
 	});
 	const start = Date.now();
 	const r = await searchWeb("deadline-slow-429-probe", undefined, {
@@ -160,7 +159,7 @@ test("a slow engine that exceeds the deadline is recorded as timeout (429 retry 
 	});
 	const elapsed = Date.now() - start;
 
-	assert.strictEqual(r.engineStatus.brave.status, "timeout");
+	assert.strictEqual(r.engineStatus.yahoo.status, "timeout");
 	assert.ok(
 		elapsed < 1000,
 		`deadline should bound the search, took ${elapsed}ms`,
@@ -171,7 +170,7 @@ test("engineStatusNotes renders a timeout note with the measured latency", async
 	resetEngineHealth();
 	const fetchFn = makeFetchFn({
 		ddg: { delayMs: 5, text: DDG_HTML },
-		brave: { neverResolve: true },
+		yahoo: { neverResolve: true },
 	});
 	const r = await searchWeb("deadline-timeout-note-probe", undefined, {
 		fetchFn,
@@ -179,8 +178,8 @@ test("engineStatusNotes renders a timeout note with the measured latency", async
 	});
 	const notes = engineStatusNotes(r.engineStatus);
 	assert.ok(
-		notes.some((n) => /^_\(Brave: timed out after .+\)_$/.test(n)),
-		`expected a Brave timeout note with latency, got: ${JSON.stringify(notes)}`,
+		notes.some((n) => /^_\(Yahoo: timed out after .+\)_$/.test(n)),
+		`expected a Yahoo timeout note with latency, got: ${JSON.stringify(notes)}`,
 	);
 });
 
