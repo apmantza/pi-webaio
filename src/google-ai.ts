@@ -844,6 +844,9 @@ function assertBrokerBudget(options: {
 		});
 }
 
+/** The `code` of an error that says Chrome could not be started. */
+export const CHROME_LAUNCH_FAILED = "chrome_launch_failed";
+
 /** Serialize broker acquisition and teardown, while leases protect active users. */
 function withBrokerLifecycle<T>(operation: () => Promise<T>): Promise<T> {
 	const run = brokerLifecycleTail.then(operation);
@@ -2405,8 +2408,11 @@ export async function ensureChrome(
 		if (result.combined.includes("already running")) {
 			return { running: true, ready: true };
 		}
-		throw new Error(
-			`Chrome launch failed (exit ${result.code}): ${result.stderr || result.stdout}`,
+		throw Object.assign(
+			new Error(
+				`Chrome launch failed (exit ${result.code}): ${(result.stderr || result.stdout).trim()}`,
+			),
+			{ code: CHROME_LAUNCH_FAILED },
 		);
 	})();
 

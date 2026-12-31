@@ -31,6 +31,7 @@ import {
 } from "../search.ts";
 import { loadGoggles, type GogglesInput } from "../goggles.ts";
 import {
+	CHROME_LAUNCH_FAILED,
 	ensureChrome,
 	googleSearch,
 	cdpAvailable as cdpAvailableGA,
@@ -508,12 +509,15 @@ export function registerWebsearchTool(
 			else if (providerAvailableImpl("google")) googleStatus = "pending";
 			else
 				googleStatus = "unavailable (provider cooled down after recent failures)";
+			let chromeError: unknown;
 			const chromeReady =
 				googleEnabled || redditEnabled
 					? ensureChromeImpl(undefined, {
 							deadlineAt: searchDeadlineAt,
 							signal,
-						}).catch(() => null)
+						}).catch((error: unknown) => {
+							chromeError = error;
+						})
 					: null;
 			let redditStatus: string;
 			// Set immediately before the first real Reddit request, and read by the aggregation
@@ -714,6 +718,11 @@ export function registerWebsearchTool(
 					googlePromise = (async () => {
 						try {
 							await chromeReady;
+							// Searching without Chrome only runs into the time limit, which
+							// would hide why. Other failures here are that limit itself.
+							if ((chromeError as { code?: unknown })?.code === CHROME_LAUNCH_FAILED) {
+								throw chromeError;
+							}
 							// Cap the lane at GOOGLE_LANE_MAX_MS measured from when the
 							// search actually starts (after chromeReady), never exceeding
 							// the overall tool deadline.

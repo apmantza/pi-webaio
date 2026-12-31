@@ -19,7 +19,7 @@ import {
 import net from "node:net";
 import { platform, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { chromeProfileDir } from "./chrome-profile.mjs";
+import { chromeProfileDir, socketDir } from "./chrome-profile.mjs";
 import { fileURLToPath } from "node:url";
 import http from "node:http";
 import WebSocket from "ws";
@@ -181,7 +181,7 @@ export function brokerPaths(
 		socketPath:
 			platform() === "win32"
 				? `\\\\.\\pipe\\pi-webaio-google-cdp-${hash}`
-				: join(tmpdir(), `pi-webaio-google-cdp-${hash}.sock`),
+				: join(socketDir(), `pi-webaio-google-cdp-${hash}.sock`),
 	};
 }
 

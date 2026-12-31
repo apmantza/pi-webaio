@@ -192,6 +192,10 @@ export function isRedditBlocked(value: unknown): boolean {
 	return value === true;
 }
 
+/** Whether a page without posts says that the search found nothing. */
+const SAYS_NO_RESULTS =
+	"/find any results/i.test(document.body ? document.body.innerText : '')";
+
 /**
  * Why Reddit refused the page, in one token. The block shapes are different
  * answers with different remedies — a network-security (IP) block is not
@@ -208,8 +212,11 @@ export function buildBlockReason(): string {
       if (href.indexOf('js_challenge') !== -1) return 'network-security';
       if (href.indexOf('/login') !== -1) return 'login-required';
       var body = document.body ? document.body.innerText.toLowerCase() : '';
+      // An empty answer repeats the query, whatever words are in it.
+      if (${SAYS_NO_RESULTS}) return '';
       if (body.indexOf('blocked by network security') !== -1) return 'network-security';
       if (body.indexOf('please wait while we verify') !== -1 ||
+          body.indexOf('prove your humanity') !== -1 ||
           body.indexOf('verifying your browser') !== -1) return 'verification';
       if (body.indexOf('captcha') !== -1) return 'captcha';
       if (body.indexOf('cloudflare') !== -1) return 'bot-check';
@@ -464,6 +471,29 @@ export async function searchReddit(
 		if (redditDeadlineExpired(options))
 			return redditTimeoutResult(query, startTime);
 
+		// Reddit has more check pages than we know. Only its own word makes a
+		// search empty.
+		if (found <= 0) {
+			const answer = await sendBounded(
+				cdp,
+				options,
+				"Runtime.evaluate",
+				{ expression: SAYS_NO_RESULTS, returnByValue: true },
+				sessionId,
+			);
+			if (answer.result.value !== true) {
+				return {
+					ok: false,
+					query,
+					count: 0,
+					results: [],
+					elapsed: Date.now() - startTime,
+					error:
+						"Reddit showed neither posts nor \"no results\"; it may be checking the browser",
+				};
+			}
+		}
+
 		const raw = await evalInMainContext(cdp, sessionId, buildSearchExtractor());
 		let posts: RedditSearchResult[];
 		try {
@@ -476,6 +506,17 @@ export async function searchReddit(
 				results: [],
 				elapsed: Date.now() - startTime,
 				error: "Failed to parse search results",
+			};
+		}
+
+		if (found > 0 && posts.length === 0) {
+			return {
+				ok: false,
+				query,
+				count: 0,
+				results: [],
+				elapsed: Date.now() - startTime,
+				error: "Reddit showed posts, but none could be read; its page may have changed",
 			};
 		}
 

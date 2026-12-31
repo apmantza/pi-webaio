@@ -33,7 +33,7 @@
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -374,4 +374,94 @@ test("the pid on a port is its listener, and only a debugging Chrome there is ou
 		client.destroy();
 		server.kill();
 	}
+});
+
+// Recurrence prevented: with a long temp directory Chrome ended at once ("Socket
+// path too long"), and Google and Reddit were gone without a reason.
+test("sockets go where their paths fit", async () => {
+	if (process.platform === "win32") return;
+	const { socketDir } = await import("../bin/chrome-profile.mjs");
+	const long = "/".padEnd(80, "x");
+	const other = "/".padEnd(80, "y");
+	assert.equal(socketDir("/tmp"), "/tmp");
+	const fits = "/".padEnd(52, "x");
+	assert.equal(socketDir(fits), fits);
+	const made = [socketDir(long), socketDir(other), socketDir(`${fits}x`)];
+	try {
+		assert.equal(new Set(made).size, 3, "each temp directory keeps its own sockets");
+		for (const dir of made) {
+			assert.match(dir, /^\/tmp\/pi-webaio-[0-9a-f]{8}$/);
+			assert.equal(statSync(dir).mode & 0o777, 0o700);
+		}
+		assert.equal(socketDir(long), made[0], "and finds it again");
+		// Something there that is not our directory is not used.
+		assert.equal(socketDir(long, process.getuid() + 1), long, "another user's");
+		rmSync(made[0], { recursive: true });
+		symlinkSync("/tmp", made[0]);
+		assert.equal(socketDir(long), long);
+	} finally {
+		for (const dir of made) rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("Google's connection works from a long temp directory", async () => {
+	if (process.platform === "win32") return;
+	const code = `const { listDaemonSockets, sockPath } = await import("./bin/cdp.mjs");
+		const { brokerPaths } = await import("./bin/google-cdp-broker.mjs");
+		const { createServer } = await import("node:net");
+		const server = createServer().listen(brokerPaths().socketPath, () => { console.log("OPEN"); server.close(); });
+		const daemon = createServer().listen(sockPath("a".repeat(32)), async () => { console.log((await listDaemonSockets()).length); daemon.close(); });`;
+	const env = { ...process.env, TMPDIR: join(STATE_DIR, "x".repeat(90)) };
+	delete env.PI_WEBAIO_CHROME_PROFILE_DIR;
+	const child = spawn(process.execPath, ["--input-type=module", "-e", code], { env, stdio: ["ignore", "pipe", "inherit"] });
+	let out = "";
+	child.stdout.on("data", (data) => (out += data));
+	await once(child, "close");
+	assert.deepEqual(out.trim().split("\n").sort(), ["1", "OPEN"]);
+	const { socketDir } = await import("../bin/chrome-profile.mjs");
+	rmSync(socketDir(env.TMPDIR), { recursive: true, force: true });
+});
+
+// Recurrence prevented: the launcher waited 15 s for a Chrome that had ended.
+test("the launcher does not wait for a Chrome that failed", async () => {
+	if (process.platform === "win32") return;
+	const { chromeEnded, startChrome, writePortFile } = await import("../bin/launch.mjs");
+	const chrome = (script) => {
+		const exe = join(STATE_DIR, `chrome-${script.length}`);
+		writeFileSync(exe, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+		return startChrome(exe, []);
+	};
+	const waited = async (proc) => {
+		const started = Date.now();
+		assert.equal(await writePortFile(2_500, proc, 1), false);
+		return Date.now() - started;
+	};
+	assert.ok((await waited(chrome("exit 21"))) < 2_000);
+	assert.ok((await waited(chrome("kill -TERM $$"))) < 2_000);
+	const missing = startChrome(join(STATE_DIR, "no-such-chrome"), []);
+	assert.ok((await waited(missing)) < 2_000);
+	assert.match(chromeEnded(missing), /ENOENT/);
+	// Code 0 means it handed over to a Chrome that may still be starting.
+	assert.ok((await waited(chrome("exit 0"))) >= 2_400);
+});
+
+test("Chrome is started with a temp directory its socket fits in", async () => {
+	if (process.platform === "win32") return;
+	const { startChrome } = await import("../bin/launch.mjs");
+	const { socketDir } = await import("../bin/chrome-profile.mjs");
+	const exe = join(STATE_DIR, "chrome-env");
+	const out = join(STATE_DIR, "chrome-env.txt");
+	writeFileSync(exe, `#!/bin/sh\nprintf %s "$TMPDIR" > "${out}"\n`, { mode: 0o755 });
+	const before = process.env.TMPDIR;
+	process.env.TMPDIR = "/".padEnd(90, "z");
+	const short = socketDir();
+	try {
+		await once(startChrome(exe, []), "close");
+	} finally {
+		if (before === undefined) delete process.env.TMPDIR;
+		else process.env.TMPDIR = before;
+		rmSync(short, { recursive: true, force: true });
+	}
+	assert.match(short, /^\/tmp\//);
+	assert.equal(readFileSync(out, "utf8"), short);
 });

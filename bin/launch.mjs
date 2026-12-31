@@ -34,7 +34,7 @@ import {
 import http from "node:http";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromeProfileDir } from "./chrome-profile.mjs";
+import { chromeProfileDir, socketDir } from "./chrome-profile.mjs";
 
 const PORT = 9222;
 const PROFILE_DIR = chromeProfileDir();
@@ -541,18 +541,33 @@ function httpGet(url, timeoutMs = 1000) {
 	});
 }
 
-async function writePortFile(timeoutMs = 15000) {
+export function startChrome(exe, flags) {
+	const proc = spawn(exe, flags, {
+		detached: true,
+		stdio: "ignore",
+		env: { ...process.env, TMPDIR: socketDir() },
+	});
+	proc.on("error", (error) => (proc.startError = error.message));
+	proc.unref();
+	return proc;
+}
+
+/** Why Chrome is gone. Code 0 is no failure: it hands over to one that has the profile open. */
+export const chromeEnded = (proc) => proc?.startError || proc?.exitCode || proc?.signalCode;
+
+/** Wait for the browser to answer; false when it does not, or `proc` has ended. */
+export async function writePortFile(timeoutMs = 15000, proc, port = PORT) {
 	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
+	while (Date.now() < deadline && !chromeEnded(proc)) {
 		const { ok, body } = await httpGet(
-			`http://localhost:${PORT}/json/version`,
+			`http://localhost:${port}/json/version`,
 			1500,
 		);
 		if (ok) {
 			try {
 				const { webSocketDebuggerUrl } = JSON.parse(body);
 				const wsPath = new URL(webSocketDebuggerUrl).pathname;
-				writeFileSync(ACTIVE_PORT, `${PORT}\n${wsPath}`, "utf8");
+				writeFileSync(ACTIVE_PORT, `${port}\n${wsPath}`, "utf8");
 				return true;
 			} catch {
 				/* ignore */
@@ -656,19 +671,19 @@ async function main() {
 			console.log("Window will be minimized");
 		}
 
-		const proc = spawn(CHROME_EXE, buildChromeFlags(CHROME_EXE), {
-			detached: true,
-			stdio: "ignore",
-			env: process.env,
-		});
-		proc.unref();
-		writeFileSync(PID_FILE, String(proc.pid));
+		const proc = startChrome(CHROME_EXE, buildChromeFlags(CHROME_EXE));
+		if (proc.pid) writeFileSync(PID_FILE, String(proc.pid));
 		// Write mode marker so ensureChrome() can detect headless vs visible
 		writeFileSync(MODE_FILE, isHeadless() ? "headless" : "visible", "utf8");
 
-		const portFileReady = await writePortFile();
+		const portFileReady = await writePortFile(15000, proc);
 		if (!portFileReady) {
-			console.error("Chrome did not become ready within 30s.");
+			const end = chromeEnded(proc);
+			console.error(
+				end
+					? `Chrome ended while starting (${end}). Run ${CHROME_EXE} by hand to see why.`
+					: "Chrome did not become ready within 15s.",
+			);
 			releaseLaunchLock();
 			process.exit(1);
 		}

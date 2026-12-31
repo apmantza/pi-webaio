@@ -100,3 +100,35 @@ test("#201: the genuine Reddit budget miss still reports timeout", async () => {
 	const r = await registered[0].execute("c", { query: "real-timeout", reddit: true, google: true, max: 10 });
 	assert.match(r.details.redditStatus, /^timeout \(response budget/, JSON.stringify(r.details.redditStatus));
 });
+
+// Recurrence: when Chrome could not start, Google was reported as a timeout.
+test("a Chrome that cannot start is named as the reason Google is missing", async () => {
+	const search = async (error) => {
+		let tool;
+		let searched = false;
+		registerWebsearchTool(
+			{ registerTool: (t) => (tool = t) },
+			{
+				searchFirecrawl: async () => ({ results: [], latencyMs: 0, status: "skipped" }),
+				loadGoggles: async () => ({ name: "t", rules: [] }),
+				searchWeb: async () => ({ results: [], ddgCount: 0, braveCount: 0, yahooCount: 0, bingCount: 0, redditCount: 0 }),
+				ensureChrome: async () => { throw error; },
+				googleSearch: async () => {
+					searched = true;
+					return { results: [], elapsed: 1 };
+				},
+				cdpAvailable: () => true,
+				providerAvailable: () => true,
+			},
+		);
+		const { details } = await tool.execute("c", { query: `chrome ${error.code}`, google: true });
+		return { searched, status: details.googleStatus };
+	};
+	const failed = await search(
+		Object.assign(new Error("Chrome launch failed (exit 1): Chrome ended while starting (21)"), { code: "chrome_launch_failed" }),
+	);
+	assert.match(failed.status, /^error \(Chrome launch failed .* \(21\)\)/);
+	assert.equal(failed.searched, false);
+	const late = await search(Object.assign(new Error("late"), { code: "deadline_expired" }));
+	assert.equal(late.searched, true);
+});

@@ -601,3 +601,35 @@ test("Reddit search does not take a post's words for a block", async () => {
 	assert.equal(out.ok, true, out.error);
 	assert.equal(out.count, 2);
 });
+
+// Recurrence prevented: "Prove your humanity", a check page we did not know, was
+// reported as a search that found nothing.
+test("Reddit search is only empty when Reddit says so", async () => {
+	const search = (text) =>
+		searchFakeReddit(changingPage(() => ({ text })), { deadlineAt: Date.now() + 8_000 });
+	const [known, unknown, empty] = [
+		await search("Prove your humanity"),
+		await search("Some new check"),
+		await search("Hm... we couldn’t find any results for “levers”"),
+	];
+	assert.match(known.error, /\(verification\)/);
+	assert.equal(unknown.ok, false);
+	assert.match(unknown.error, /neither posts nor/);
+	assert.equal(empty.ok, true, empty.error);
+	assert.equal(empty.count, 0);
+	// The answer repeats the query, which may hold a word of a check page.
+	const echo = await search("Hm... we couldn’t find any results for “cloudflare captcha”");
+	assert.equal(echo.ok, true, echo.error);
+	const checking = await search("Checking your browser before showing no results page");
+	assert.equal(checking.ok, false);
+});
+
+test("Reddit posts that cannot be read are not an empty answer", async () => {
+	const page = changingPage(() => ({ posts: 2 }));
+	const out = await searchFakeReddit(
+		(expression) => (expression.includes("faceplate-number") ? "[]" : page(expression)),
+		{ deadlineAt: Date.now() + 8_000 },
+	);
+	assert.equal(out.ok, false);
+	assert.match(out.error, /none could be read/);
+});

@@ -24,6 +24,7 @@ import {
 } from "node:fs";
 import net from "node:net";
 import { homedir, platform, tmpdir } from "node:os";
+import { socketDir } from "./chrome-profile.mjs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -57,7 +58,7 @@ function parseJson(text, context = "JSON response") {
 function sockPath(targetId) {
 	// Windows: use named pipes (reliable cross-platform IPC in Node.js)
 	if (platform() === "win32") return `\\\\.\\pipe\\cdp-${targetId}`;
-	return `${_tmpdir}/cdp-${targetId}.sock`;
+	return `${socketDir()}/cdp-${targetId}.sock`;
 }
 
 function getDevToolsActivePortPath() {
@@ -444,7 +445,7 @@ async function _listDaemonSocketsFromRegistry({
 async function listDaemonSockets() {
 	if (platform() !== "win32") {
 		// Unix: socket files are enumerable — keep this as the primary source.
-		const tmp = tmpdir();
+		const tmp = socketDir();
 		try {
 			const found = readdirSync(tmp)
 				.filter((f) => f.startsWith("cdp-") && f.endsWith(".sock"))
