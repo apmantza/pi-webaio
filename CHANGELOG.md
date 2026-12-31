@@ -10,6 +10,10 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Fixed
 
+## [1.3.1] - 2026-12-31
+
+### Fixed
+
 - **Security: a redirect could lead us to a private address.** Only the first address of a page was
   checked. A public page that redirected to `localhost`, a machine on your network or a cloud metadata
   address was followed, and the answer returned as the page. This held for normal fetches, the paywall
