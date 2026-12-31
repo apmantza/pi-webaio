@@ -166,7 +166,7 @@ whose destination policy you trust. Successful results report
 - [Architecture](docs/architecture.md) — build, TUI rendering, FetchError system,
   CI, and security notes
 - [MCP server](docs/mcp.md) — use the tools from Claude Code, Claude Desktop,
-  and other MCP clients without pi (`npx -y pi-webaio-mcp`)
+  and other MCP clients without pi (`npx -y -p pi-webaio pi-webaio-mcp`)
 
 ## Contributing
 

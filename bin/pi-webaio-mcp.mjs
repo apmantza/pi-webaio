@@ -7,7 +7,7 @@
  * coding-agent runtime.
  *
  * Usage:
- *   npx -y pi-webaio-mcp
+ *   npx -y -p pi-webaio pi-webaio-mcp
  *   node /path/to/bin/pi-webaio-mcp.mjs
  *
  * stdout is the MCP protocol channel — nothing is printed here.

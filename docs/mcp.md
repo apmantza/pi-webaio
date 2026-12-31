@@ -37,7 +37,7 @@ and the `aio-websearch` `compact` / `goggles` / `prefetch` params.
 ### Via npx (recommended for most users)
 
 ```bash
-claude mcp add webaio -- npx -y pi-webaio-mcp
+claude mcp add webaio -- npx -y -p pi-webaio pi-webaio-mcp
 ```
 
 ### Via local path (for development / offline use)
@@ -65,7 +65,7 @@ Add the following to your `claude_desktop_config.json`
   "mcpServers": {
     "webaio": {
       "command": "npx",
-      "args": ["-y", "pi-webaio-mcp"]
+      "args": ["-y", "-p", "pi-webaio", "pi-webaio-mcp"]
     }
   }
 }
