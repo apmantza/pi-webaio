@@ -22,7 +22,9 @@
 //   relative or garbage → throws. Fail closed: a half-applied override
 //     would point children at a directory Chrome was not launched with.
 import { isAbsolute, join } from "node:path";
-import { homedir, tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { lstatSync, mkdirSync } from "node:fs";
+import { homedir, platform, tmpdir } from "node:os";
 
 export const CHROME_PROFILE_DIR_ENV = "PI_WEBAIO_CHROME_PROFILE_DIR";
 
@@ -49,4 +51,38 @@ export function chromeProfileDir(env = process.env) {
 		);
 	}
 	return candidate;
+}
+
+/** The longest socket path: 107 bytes on Linux, 103 on macOS. */
+const MAX_SOCKET_PATH = 103;
+/** `pi-webaio-google-cdp-<24 characters>.sock`; Chrome's own needs 44. */
+const LONGEST_SOCKET_NAME = 50;
+
+/**
+ * Where sockets go: the temp directory, or a private one under /tmp when paths
+ * in it would be too long. Agents and CI often set a long TMPDIR; Chrome then
+ * ends at once ("Socket path too long"), and our own sockets cannot be opened.
+ */
+export function socketDir(dir = tmpdir(), uid = process.getuid?.()) {
+	if (
+		platform() === "win32" ||
+		Buffer.byteLength(dir) + 1 + LONGEST_SOCKET_NAME <= MAX_SOCKET_PATH
+	) {
+		return dir;
+	}
+	const hash = createHash("sha256").update(dir).digest("hex").slice(0, 8);
+	const short = `/tmp/pi-webaio-${hash}`;
+	try {
+		mkdirSync(short, { mode: 0o700 });
+	} catch {
+		// It exists, or cannot be made. The check below tells.
+	}
+	try {
+		// Another user could have made it first, to listen in.
+		const found = lstatSync(short);
+		if (found.isDirectory() && found.uid === uid) return short;
+	} catch {
+		// Not there.
+	}
+	return dir;
 }
