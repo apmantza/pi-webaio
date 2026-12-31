@@ -2,6 +2,7 @@
 // Extracted from index.ts. Uses Jina AI Reader (r.jina.ai) as a proxy
 // to convert web pages to clean markdown.
 
+import { throwIfAborted } from "./call-context.ts";
 import { smartFetch } from "./fetch.ts";
 import { detectBotBlock } from "./bot-detection.ts";
 import type { PullResult } from "./types.ts";
@@ -257,6 +258,8 @@ export async function fetchJina(url: string): Promise<PullResult | null> {
 	} catch {
 		result = null;
 	}
+	// A cancelled request says nothing about the host.
+	throwIfAborted();
 	if (result === null && host) rememberJinaFailure(host);
 	return result;
 }

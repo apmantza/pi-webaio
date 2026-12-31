@@ -156,7 +156,7 @@ test("MCP server lists all 8 aio-* tools with valid object inputSchema", async (
 			// dictionary of property-name → schema; a `type` key inside it means
 			// the sanitizer treated it as a schema and corrupted it.
 			assert.ok(
-				!("type" in tool.inputSchema.properties),
+				typeof tool.inputSchema.properties.type !== "string",
 				`Tool ${tool.name} properties map must not contain an injected "type" key`,
 			);
 			// Union params (anyOf) must not get a conflicting sibling type.

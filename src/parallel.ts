@@ -22,8 +22,9 @@
  */
 
 import { debug } from "./debug.ts";
-import { resolveParallelConfigKey } from "./config.ts";
+import { providerAvailable, providerFetch } from "./provider-transport.ts";
 import { stripWww } from "./domain.ts";
+import type { EngineStatus } from "./search.ts";
 
 /** Default search mode: `basic` balances latency and quality (turbo is fastest but shallow; advanced is highest quality but slower). */
 const DEFAULT_SEARCH_MODE = "basic";
@@ -71,27 +72,9 @@ async function handleRateLimitResponse(res: Response): Promise<void> {
 
 // ─── API key resolution ────────────────────────────────────────────
 
-/**
- * Resolve the Parallel API key, checked in order:
- *   1. Explicit `apiKey` parameter
- *   2. `~/.piwebaio/config` file (JSON, key: `parallel.apiKey`)
- *   3. `~/.piwebaio/.env` (key=value, `PARALLEL_API_KEY=...`)
- *   4. `PARALLEL_API_KEY` environment variable
- */
-export function resolveParallelApiKey(override?: string): string | null {
-	return override ?? resolveParallelConfigKey();
-}
-
 /** True when a Parallel API key is available. */
 export function parallelAvailable(apiKey?: string): boolean {
-	return resolveParallelApiKey(apiKey) !== null;
-}
-
-function buildHeaders(apiKey: string): Record<string, string> {
-	return {
-		"x-api-key": apiKey,
-		"Content-Type": "application/json",
-	};
+	return providerAvailable("parallel", apiKey);
 }
 
 // ─── Search API ─────────────────────────────────────────────────────
@@ -132,16 +115,20 @@ export async function searchParallel(
 		maxCharsTotal?: number;
 		apiKey?: string;
 	} = {},
-): Promise<{ results: ParallelSearchResult[]; latencyMs: number } | null> {
-	const apiKey = resolveParallelApiKey(options.apiKey);
-	if (!apiKey) {
+): Promise<{
+	results: ParallelSearchResult[];
+	latencyMs: number;
+	/** Set when the empty list means "could not answer". */
+	status?: EngineStatus;
+} | null> {
+	if (!parallelAvailable(options.apiKey)) {
 		debug("parallel", "search skipped: no API key");
 		return null;
 	}
 	// Skip if rate-limited
 	if (isParallelRateLimited()) {
 		debug("parallel", "search skipped: rate-limited cooldown");
-		return { results: [], latencyMs: 0 };
+		return { results: [], latencyMs: 0, status: "cooled_down" };
 	}
 
 	const body: Record<string, unknown> = {
@@ -155,28 +142,33 @@ export async function searchParallel(
 
 	const start = Date.now();
 	try {
-		const res = await fetch("https://api.parallel.ai/v1/search", {
-			method: "POST",
-			headers: buildHeaders(apiKey),
-			body: JSON.stringify(body),
-		});
+		const res = await providerFetch(
+			"parallel",
+			"https://api.parallel.ai/v1/search",
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			},
+			options.apiKey,
+		);
 		const latencyMs = Date.now() - start;
 
 		// Handle 429 rate-limit
 		if (res.status === 429) {
 			await handleRateLimitResponse(res);
-			return { results: [], latencyMs };
+			return { results: [], latencyMs, status: "quota" };
 		}
 
 		if (!res.ok) {
 			debug("parallel", `search HTTP ${res.status}`);
-			return { results: [], latencyMs };
+			return { results: [], latencyMs, status: `http_${res.status}` };
 		}
 
 		const respBody = (await res.json()) as ParallelSearchResponseBody;
 		if (!Array.isArray(respBody.results)) {
 			debug("parallel", "search returned no results array");
-			return { results: [], latencyMs };
+			return { results: [], latencyMs, status: "error" };
 		}
 
 		const results = respBody.results
@@ -200,7 +192,7 @@ export async function searchParallel(
 			"parallel",
 			`search error: ${String(err instanceof Error ? err.message : err)}`,
 		);
-		return { results: [], latencyMs };
+		return { results: [], latencyMs, status: "error" };
 	}
 }
 
@@ -217,6 +209,8 @@ export interface ParallelExtractResult {
 export interface ParallelExtractError {
 	url: string;
 	error: string;
+	/** The HTTP status behind the failure, when there was one. */
+	status?: number;
 }
 
 /**
@@ -240,15 +234,18 @@ export async function fetchParallel(
 	if (!urls.length) {
 		return { results: [], errors: [] };
 	}
-	const apiKey = resolveParallelApiKey(options.apiKey);
-	if (!apiKey) {
+	if (!parallelAvailable(options.apiKey)) {
 		debug("parallel", "extract skipped: no API key");
 		return null;
 	}
+	const failedForAll = (error: string, status?: number) => ({
+		results: [],
+		errors: urls.map((url) => ({ url, error, status })),
+	});
 	// Skip if rate-limited
 	if (isParallelRateLimited()) {
 		debug("parallel", "extract skipped: rate-limited cooldown");
-		return null;
+		return failedForAll("rate-limited (cooling down)", 429);
 	}
 
 	const advancedSettings: Record<string, unknown> = { full_content: true };
@@ -259,25 +256,30 @@ export async function fetchParallel(
 	}
 
 	try {
-		const res = await fetch("https://api.parallel.ai/v1/extract", {
-			method: "POST",
-			headers: buildHeaders(apiKey),
-			body: JSON.stringify({
-				urls: urls.slice(0, MAX_EXTRACT_URLS),
-				advanced_settings: advancedSettings,
-			}),
-		});
+		const res = await providerFetch(
+			"parallel",
+			"https://api.parallel.ai/v1/extract",
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					urls: urls.slice(0, MAX_EXTRACT_URLS),
+					advanced_settings: advancedSettings,
+				}),
+			},
+			options.apiKey,
+		);
 
 		// Handle 429 rate-limit
 		if (res.status === 429) {
 			await handleRateLimitResponse(res);
-			return null;
+			return failedForAll("rate-limited (HTTP 429)", 429);
 		}
 
 		if (!res.ok) {
 			const text = await res.text().catch(() => "");
 			debug("parallel", `extract HTTP ${res.status}: ${text.slice(0, 200)}`);
-			return null;
+			return failedForAll(`HTTP ${res.status}`, res.status);
 		}
 
 		const data = (await res.json()) as {
@@ -314,6 +316,7 @@ export async function fetchParallel(
 				]
 					.filter(Boolean)
 					.join(" "),
+				status: e.http_status_code ?? undefined,
 			}));
 		debug(
 			"parallel",
@@ -323,7 +326,7 @@ export async function fetchParallel(
 	} catch (err) {
 		const msg = String(err instanceof Error ? err.message : err);
 		debug("parallel", `extract error: ${msg}`);
-		return null;
+		return failedForAll(msg);
 	}
 }
 

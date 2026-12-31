@@ -13,6 +13,11 @@
 // tryArchivePhFetch). Detection and strategy resolution are pure and
 // cheap — safe to call on every page load.
 
+import {
+	paywallBypassAllowed,
+	throwIfAborted,
+	withCallSignal,
+} from "./call-context.ts";
 import { fetch as wreqFetch } from "wreq-js";
 import {
 	fetchWithPlaywright,
@@ -491,6 +496,7 @@ async function tryBotUAFetch(
 			os: (opts.os ?? "windows") as any,
 			timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 			...(opts.proxy ? { proxy: opts.proxy } : {}),
+			signal: withCallSignal(),
 		});
 		if (!res?.ok) return null;
 
@@ -556,7 +562,7 @@ export async function tryArchiveOrgFetch(
 		const timer = setTimeout(() => ctrl.abort(), WAYBACK_TIMEOUT_MS);
 		const res = await fetch(archiveUrl, {
 			redirect: "follow",
-			signal: ctrl.signal,
+			signal: withCallSignal(ctrl.signal),
 			headers: {
 				"User-Agent":
 					"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
@@ -606,7 +612,7 @@ async function tryArchivePhFetch(
 		// will follow it automatically.
 		const res = await fetch(archiveUrl, {
 			redirect: "follow",
-			signal: ctrl.signal,
+			signal: withCallSignal(ctrl.signal),
 			headers: {
 				"User-Agent":
 					"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
@@ -820,6 +826,7 @@ export async function bypassUrl(
 	url: string,
 	opts: BypassOptions = {},
 ): Promise<BypassFetchResult | null> {
+	if (!paywallBypassAllowed()) return null;
 	const start = Date.now();
 	const checkTimeout = () =>
 		opts.timeoutMs && Date.now() - start > opts.timeoutMs;
@@ -839,6 +846,7 @@ export async function bypassUrl(
 	);
 
 	for (const step of steps) {
+		throwIfAborted();
 		if (checkTimeout()) {
 			opts.onProgress?.(`[bypass] timeout after ${opts.timeoutMs}ms`);
 			return null;
@@ -925,6 +933,7 @@ async function tryCustomUAFetch(
 			os: (opts.os ?? "windows") as any,
 			timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 			...(opts.proxy ? { proxy: opts.proxy } : {}),
+			signal: withCallSignal(),
 		});
 		if (!res?.ok) return null;
 		const { text } = await readResponseTextWithProgress(res, opts.timeoutMs);
@@ -961,6 +970,7 @@ async function tryGoogleRefererFetch(
 			os: (opts.os ?? "windows") as any,
 			timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 			...(opts.proxy ? { proxy: opts.proxy } : {}),
+			signal: withCallSignal(),
 		});
 		if (!res?.ok) return null;
 		const { text } = await readResponseTextWithProgress(res, opts.timeoutMs);
@@ -998,6 +1008,7 @@ async function tryNoCookiesFetch(
 			os: (opts.os ?? "windows") as any,
 			timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 			...(opts.proxy ? { proxy: opts.proxy } : {}),
+			signal: withCallSignal(),
 		});
 		if (!res?.ok) return null;
 		const { text } = await readResponseTextWithProgress(res, opts.timeoutMs);

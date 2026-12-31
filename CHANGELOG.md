@@ -6,6 +6,16 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Added
 
+- **`pi-webaio/sdk` for hosts and scripts.** The package now exports its SDK. `callTool()` runs any tool
+  and returns typed data: `ok`, the fields, and on failure `error { code, message, retryable }`. Tool
+  names, parameters and results are typed, and `listTools()` publishes each result's JSON Schema. A host
+  can hold the provider keys itself (`providers`), forbid paywall bypass, the search Chrome or this machine's
+  GitHub login for a call (`policy`), and cancel a call (`signal`). See `docs/sdk.md`.
+
+- **Typed results in pi's code mode.** Scripts run by pi's `codemode` tool call `tools.aio_websearch(...)`,
+  `tools.aio_webfetch(...)` and the other six and get those same fields instead of the text written for the
+  model.
+
 - **`aio-webfetch` `reveal: true` — hidden-content surfacing.** Appends a bounded
   `## Hidden content (N items)` section (wrapped in untrusted-content markers) to the markdown body
   reporting what inline HTML keeps from the extracted text: HTML comments, `input[type=hidden]`
@@ -52,7 +62,20 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Changed
 
+- **Failed calls are marked as errors in pi.** A fetch, search or research call that got nothing because it
+  failed used to look like a normal result that contained an error message. The text is the same.
+
+- **Cancelling stops the work.** Cancelling any tool call now ends it at once and stops the requests,
+  retries, browser pages and GitHub commands below it. A cancelled `aio-webpull` keeps the pages it saved and
+  does not count the interrupted ones as failures, so the next pull fetches them.
+
 ### Fixed
+
+- **A failed TinyFish or Parallel search is reported as failed.** Both were shown as "returned 0 results"
+  when the request was rejected, rate-limited or never answered.
+
+- **`aio-webresearch` with `writeBundle: false` ranks its evidence.** The passages were only computed when a
+  bundle was written.
 
 - **Firecrawl client moved to the v2 API.** `searchFirecrawl` and `fetchFirecrawl`
   (`src/firecrawl.ts`) now call `POST https://api.firecrawl.dev/v2/search` and

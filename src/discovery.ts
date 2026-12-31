@@ -2,6 +2,7 @@
 // Extracted from index.ts. Sitemap parsing, nav link extraction, crawling.
 
 import { parseHTML } from "linkedom";
+import { throwIfAborted } from "./call-context.ts";
 import { smartFetch } from "./fetch.ts";
 import { runInBatches } from "./tools/utils.ts";
 import type { FetchOpts } from "./types.ts";
@@ -589,6 +590,18 @@ async function crawl(
 // ─── Discover (main entry point) ───────────────────────────────────
 
 export async function discover(
+	baseUrl: string,
+	max: number,
+	opts?: FetchOpts,
+): Promise<string[]> {
+	const urls = await discoverInner(baseUrl, max, opts);
+	// A source that a cancel cut short reads as "no pages there": a pull would
+	// save the short list and resume from it for good.
+	throwIfAborted();
+	return urls;
+}
+
+async function discoverInner(
 	baseUrl: string,
 	max: number,
 	opts?: FetchOpts,

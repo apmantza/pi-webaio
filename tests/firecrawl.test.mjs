@@ -297,15 +297,15 @@ test("fetchFirecrawl reports the HTTP status and API code of a non-ok response",
 	process.env.FIRECRAWL_API_KEY = "fc-key-value-1";
 	mockFetch(() => jsonResponse(410, { success: false, code: "ENDPOINT_REMOVED" }));
 	const r = await fetchFirecrawl("https://example.com");
-	assert.deepEqual(r, { ok: false, error: "HTTP 410 (ENDPOINT_REMOVED)" });
+	assert.deepEqual(r, { ok: false, error: "HTTP 410 (ENDPOINT_REMOVED)", status: 410 });
 });
 
 test("fetchFirecrawl reports a 429 and the cooldown that follows", async () => {
 	const calls = mockFetch(() => jsonResponse(429, {}));
 	const first = await fetchFirecrawl("https://example.com");
-	assert.deepEqual(first, { ok: false, error: "rate-limited (HTTP 429)" });
+	assert.deepEqual(first, { ok: false, error: "rate-limited (HTTP 429)", status: 429 });
 	const second = await fetchFirecrawl("https://example.com");
-	assert.deepEqual(second, { ok: false, error: "rate-limited (cooling down)" });
+	assert.deepEqual(second, { ok: false, error: "rate-limited (cooling down)", status: 429 });
 	assert.equal(calls.length, 1);
 });
 

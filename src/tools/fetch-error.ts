@@ -222,6 +222,23 @@ export function fetchErrorCategory(code: FetchErrorCode): FetchErrorCategory {
 	return CATEGORY_BY_CODE[code];
 }
 
+/** The code for an HTTP status, for replies that carry nothing more specific. */
+export function fetchErrorFromStatus(
+	statusCode: number,
+	message: string,
+	url: string,
+): FetchError {
+	const code: FetchErrorCode =
+		statusCode === 429
+			? "rate_limited"
+			: statusCode === 404 || statusCode === 410
+				? "not_found"
+				: statusCode === 401 || statusCode === 403
+					? "auth_required"
+					: "http_error";
+	return createFetchError(code, message, { phase: "headers", url, statusCode });
+}
+
 // ─── Constructor ──────────────────────────────────────────────────
 
 /**

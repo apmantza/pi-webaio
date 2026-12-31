@@ -14,6 +14,9 @@
 // with a text/plain header, or vice-versa), so we sniff a leading "{" to
 // decide JSON vs plain text rather than trusting the header alone.
 
+import {
+	withCallSignal,
+} from "../call-context.ts";
 import type { VerticalResult } from "./types.ts";
 
 const CONTEXT7_API = "https://context7.com/api/v1";
@@ -171,7 +174,7 @@ export async function extractContext7(
 	const meta: Context7LibraryMeta = {};
 	try {
 		const searchUrl = `${CONTEXT7_API}/search?query=${encodeURIComponent(parsed.query)}`;
-		const res = await fetch(searchUrl, { headers });
+		const res = await fetch(searchUrl, { headers, signal: withCallSignal() });
 		if (res.ok) {
 			const data = (await res.json()) as {
 				results?: Array<Record<string, unknown>>;
@@ -193,7 +196,7 @@ export async function extractContext7(
 	let res: Response;
 	try {
 		const docsUrl = `${CONTEXT7_API}${libraryId}?type=txt&tokens=${DEFAULT_TOKENS}`;
-		res = await fetch(docsUrl, { headers });
+		res = await fetch(docsUrl, { headers, signal: withCallSignal() });
 	} catch (err) {
 		return {
 			ok: false,

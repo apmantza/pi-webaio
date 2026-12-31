@@ -1,9 +1,12 @@
+import { failed, succeeded, toolErrorFrom } from "./tool-result.ts";
+import type { ToolOutputs } from "./output-schemas.ts";
 import { TOOL_METADATA } from "./lazy.ts";
 import { join } from "node:path";
 import { cpus } from "node:os";
 import { readFile, writeFile } from "node:fs/promises";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getLatestChromeProfile, DEFAULT_OS } from "../fetch.ts";
+import { abortableDelay } from "../call-context.ts";
 import { pullPageEnhanced } from "../content.ts";
 import { discover } from "../discovery.ts";
 import { storeContent, BASE_TEMP } from "../session-store.ts";
@@ -128,6 +131,38 @@ export function computePullConcurrency(
 		PULL_CONCURRENCY_CEILING,
 		Math.max(PULL_CONCURRENCY_FLOOR, Math.min(hostScaled, cpuCap)),
 	);
+}
+
+/** The typed result: a cancelled pull, or one that saved nothing, failed. */
+function pullOutput(
+	run: Omit<Required<ToolOutputs["aio-webpull"]>, "ok" | "error" | "packagePath"> & {
+		packagePath?: string;
+		aborted: boolean;
+	},
+) {
+	const { aborted, ...fields } = run;
+	if (aborted) {
+		return failed(
+			"aio-webpull",
+			{
+				code: "aborted",
+				message: `The pull was cancelled after ${fields.succeeded} pages. Run it again to resume.`,
+				retryable: false,
+			},
+			fields,
+		);
+	}
+	if (fields.succeeded === 0 && fields.failed > 0) {
+		return failed(
+			"aio-webpull",
+			{
+				...toolErrorFrom(new Error(fields.errors[0]?.message)),
+				message: `None of the ${fields.failed} pages could be fetched. First error: ${fields.errors[0]?.message}`,
+			},
+			fields,
+		);
+	}
+	return succeeded("aio-webpull", fields);
 }
 
 export function registerWebpullTool(pi: ExtensionAPI): void {
@@ -273,7 +308,7 @@ export function registerWebpullTool(pi: ExtensionAPI): void {
 						...(browserPool ? { browserPool } : {}),
 					});
 					// Dwell: 800-1500ms jittered pause to mimic human behavior
-					await new Promise((r) => setTimeout(r, 800 + Math.random() * 700));
+					await abortableDelay(800 + Math.random() * 700);
 				} catch {
 					/* warm-up failed, proceed anyway */
 				}
@@ -283,6 +318,7 @@ export function registerWebpullTool(pi: ExtensionAPI): void {
 			let err = 0;
 			const files: string[] = [];
 			const errors: string[] = [];
+			const failures: { url: string; message: string }[] = [];
 			const pageUrlToPath = new Map<string, string>();
 			const pagePathToUrl = new Map<string, string>();
 			const pagePathToTitle = new Map<string, string>();
@@ -307,15 +343,25 @@ export function registerWebpullTool(pi: ExtensionAPI): void {
 						}
 					}
 
-					const result = await pullPageEnhanced(pageUrl, urlOpts);
+					let result: Awaited<ReturnType<typeof pullPageEnhanced>>;
+					try {
+						result = await pullPageEnhanced(pageUrl, urlOpts);
+					} catch (error) {
+						// Left in progress: a resumed pull fetches it again.
+						if (signal?.aborted) return;
+						throw error;
+					}
 					if (!result.ok) {
+						if (signal?.aborted) return;
 						const willRetry = await queue.fail(
 							pageUrl,
 							result.error ?? "Unknown error",
 						);
 						if (!willRetry) {
 							err++;
+							const message = result.error ?? "Unknown error";
 							errors.push(`${pageUrl}: ${result.error}`);
+							failures.push({ url: pageUrl, message });
 						}
 						return;
 					}
@@ -503,6 +549,17 @@ export function registerWebpullTool(pi: ExtensionAPI): void {
 					queueStats: queue?.stats(),
 					browserPoolStats: browserPool?.stats(),
 				},
+				...pullOutput({
+					aborted: signal?.aborted === true,
+					outDir,
+					total: totalProcessed,
+					succeeded: ok,
+					failed: err,
+					files,
+					errors: failures,
+					packagePath,
+					indexed: indexBuilt,
+				}),
 			};
 		},
 	});

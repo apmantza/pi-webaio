@@ -20,6 +20,8 @@ declare module "@earendil-works/pi-coding-agent" {
 			promptSnippet?: string;
 			promptGuidelines?: string[];
 			parameters?: unknown;
+			/** JSON Schema of `structuredContent`, which code mode hands to scripts. */
+			outputSchema?: unknown;
 			execute: (
 				toolCallId: string,
 				params: any,

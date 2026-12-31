@@ -2,6 +2,7 @@
 // Extracted from src/verticals/reddit.ts so both the fetch vertical
 // and the search tool can share one implementation.
 
+import { chromeAllowed, requireChromeAllowed } from "../call-context.ts";
 import { existsSync, readFileSync, readdirSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -18,6 +19,7 @@ function portFileWsUrl(p: string): string {
 
 /** Resolve the WebSocket URL for the dedicated Chrome instance. */
 export function getCdpWsUrl(): string {
+	requireChromeAllowed();
 	const profileDir = resolveCdpProfileDir();
 	const p = join(profileDir, "DevToolsActivePort");
 	if (!existsSync(p)) {
@@ -172,6 +174,7 @@ export async function discoverCdpWsUrl(
 
 /** Port file first; identity-verified HTTP discovery second. */
 export async function resolveCdpWsUrl(): Promise<string> {
+	requireChromeAllowed();
 	const profileDir = resolveCdpProfileDir();
 	const p = join(profileDir, "DevToolsActivePort");
 	if (existsSync(p)) {
@@ -190,6 +193,7 @@ export async function resolveCdpWsUrl(): Promise<string> {
 
 /** Quick liveness probe — returns true if Chrome responds on the port. */
 export async function cdpIsAvailable(portPath?: string): Promise<boolean> {
+	if (!chromeAllowed()) return false;
 	const p =
 		portPath || join(resolveCdpProfileDir(), "DevToolsActivePort");
 	if (!existsSync(p)) {

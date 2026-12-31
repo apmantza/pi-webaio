@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import {
 	searchParallel,
 	fetchParallel,
-	resolveParallelApiKey,
 	parallelAvailable,
 	isParallelRateLimited,
 	resetParallelRateLimit,
 } from "../src/parallel.ts";
+import { resolveParallelConfigKey } from "../src/config.ts";
 import { ENGINE_WEIGHTS, buildEngineStatusMap } from "../src/search.ts";
 import { TOOL_METADATA } from "../src/tools/lazy.ts";
 import { isolateApiClient, jsonResponse, mockFetch } from "./helpers.mjs";
@@ -23,33 +23,25 @@ const { makeConfigDir } = isolateApiClient({
 
 // ─── API key resolution ─────────────────────────────────────────────
 
-test("resolveParallelApiKey prefers the explicit override", () => {
-	process.env.PARALLEL_API_KEY = "env-key-value-1";
-	assert.equal(
-		resolveParallelApiKey("override-key-value-1"),
-		"override-key-value-1",
-	);
-});
-
-test("resolveParallelApiKey reads the JSON config file", () => {
+test("resolveParallelConfigKey reads the JSON config file", () => {
 	makeConfigDir({ config: { parallel: { apiKey: "json-key-value-1" } } });
-	assert.equal(resolveParallelApiKey(), "json-key-value-1");
+	assert.equal(resolveParallelConfigKey(), "json-key-value-1");
 });
 
-test("resolveParallelApiKey reads the .env file", () => {
+test("resolveParallelConfigKey reads the .env file", () => {
 	makeConfigDir({ env: "PARALLEL_API_KEY=dotenv-key-value-1\n" });
-	assert.equal(resolveParallelApiKey(), "dotenv-key-value-1");
+	assert.equal(resolveParallelConfigKey(), "dotenv-key-value-1");
 });
 
-test("resolveParallelApiKey falls back to the environment variable", () => {
+test("resolveParallelConfigKey falls back to the environment variable", () => {
 	process.env.PARALLEL_API_KEY = "env-key-value-1";
-	assert.equal(resolveParallelApiKey(), "env-key-value-1");
+	assert.equal(resolveParallelConfigKey(), "env-key-value-1");
 });
 
-test("resolveParallelApiKey: JSON config wins over the environment", () => {
+test("resolveParallelConfigKey: JSON config wins over the environment", () => {
 	process.env.PARALLEL_API_KEY = "env-key-value-1";
 	makeConfigDir({ config: { parallel: { apiKey: "json-key-value-1" } } });
-	assert.equal(resolveParallelApiKey(), "json-key-value-1");
+	assert.equal(resolveParallelConfigKey(), "json-key-value-1");
 });
 
 test("parallelAvailable reflects key presence", () => {
@@ -217,8 +209,10 @@ test("a 429 extract response enters a cooldown and skips the next extract", asyn
 		calls += 1;
 		return jsonResponse(429, {});
 	});
-	assert.equal(await fetchParallel(["https://a.example/"]), null);
-	assert.equal(await fetchParallel(["https://a.example/"]), null);
+	for (let i = 0; i < 2; i++) {
+		const { errors } = await fetchParallel(["https://a.example/"]);
+		assert.equal(errors[0].status, 429, "the caller learns it may retry");
+	}
 	assert.equal(calls, 1, "second extract must be skipped during cooldown");
 });
 
@@ -333,7 +327,7 @@ test("fetchParallel maps per-URL errors with type and HTTP status", async () => 
 	const r = await fetchParallel(["https://a.example/"]);
 	assert.deepEqual(r.results, []);
 	assert.deepEqual(r.errors, [
-		{ url: "https://a.example/", error: "fetch_error HTTP 403" },
+		{ url: "https://a.example/", error: "fetch_error HTTP 403", status: 403 },
 	]);
 });
 
@@ -357,18 +351,22 @@ test("fetchParallel short-circuits an empty URL list", async () => {
 	assert.equal(calls.length, 0);
 });
 
-test("fetchParallel returns null on a non-ok response", async () => {
+test("fetchParallel names the status of a non-ok response", async () => {
 	process.env.PARALLEL_API_KEY = "env-key-value-1";
 	mockFetch(() => jsonResponse(500, { error: "boom" }));
-	assert.equal(await fetchParallel(["https://a.example/"]), null);
+	assert.deepEqual(await fetchParallel(["https://a.example/"]), {
+		results: [],
+		errors: [{ url: "https://a.example/", error: "HTTP 500", status: 500 }],
+	});
 });
 
-test("fetchParallel returns null on a network error", async () => {
+test("fetchParallel names a network error", async () => {
 	process.env.PARALLEL_API_KEY = "env-key-value-1";
 	mockFetch(() => {
 		throw new Error("connection reset");
 	});
-	assert.equal(await fetchParallel(["https://a.example/"]), null);
+	const { errors } = await fetchParallel(["https://a.example/"]);
+	assert.equal(errors[0].error, "connection reset");
 });
 
 // ─── Search-engine wiring (src/search.ts) ───────────────────────────

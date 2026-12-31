@@ -1,3 +1,4 @@
+import { contentBudget, failed, succeeded } from "./tool-result.ts";
 import { TOOL_METADATA } from "./lazy.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getStoredContent } from "../session-store.ts";
@@ -105,6 +106,15 @@ export function registerWebcontentTool(pi: ExtensionAPI): void {
 						},
 					],
 					details: { found: false },
+					...failed(
+						"aio-webcontent",
+						{
+							code: "not_found",
+							message: `No stored content found for ${params.url}`,
+							retryable: false,
+						},
+						{ url: params.url },
+					),
 				};
 			}
 
@@ -136,6 +146,11 @@ export function registerWebcontentTool(pi: ExtensionAPI): void {
 							url: stored.url,
 							contentHash,
 						},
+						...succeeded("aio-webcontent", {
+							url: stored.url,
+							title: stored.title,
+							contentHash,
+						}),
 					};
 				}
 
@@ -163,6 +178,18 @@ export function registerWebcontentTool(pi: ExtensionAPI): void {
 						previousContentHash: prevHash,
 						contentHash,
 					},
+					...succeeded("aio-webcontent", {
+						url: stored.url,
+						title: stored.title,
+						contentHash,
+						unchanged: result.unchanged,
+						diff: {
+							summary: result.summary,
+							addedSections: result.addedSections,
+							removedSections: result.removedSections,
+							changedSections: result.changedSections,
+						},
+					}),
 				};
 			}
 
@@ -229,6 +256,13 @@ export function registerWebcontentTool(pi: ExtensionAPI): void {
 					unchanged,
 					hasPreviousVersion: stored.previousContent !== undefined,
 				},
+				...succeeded("aio-webcontent", {
+					url: stored.url,
+					title: stored.title,
+					...contentBudget()(displayContent),
+					contentHash,
+					...(stored.previousContentHash ? { unchanged } : {}),
+				}),
 			};
 		},
 	});

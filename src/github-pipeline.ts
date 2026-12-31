@@ -1,3 +1,6 @@
+import {
+	withCallSignal,
+} from "./call-context.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -1040,7 +1043,7 @@ async function pullGitHubFeature(url: string): Promise<PullResult | null> {
 							try {
 								const logRes = await fetch(job.logs_url || `${job.url}/logs`, {
 									headers: { Accept: "text/plain", "User-Agent": "pi-webaio" },
-									signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+									signal: withCallSignal(AbortSignal.timeout(DEFAULT_TIMEOUT_MS)),
 								});
 								if (
 									logRes.ok &&

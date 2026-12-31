@@ -1,3 +1,4 @@
+import { failed, succeeded, toolErrorFrom } from "./tool-result.ts";
 import { TOOL_METADATA } from "./lazy.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { smartFetch, getLatestChromeProfile, DEFAULT_OS } from "../fetch.ts";
@@ -46,6 +47,19 @@ export function registerWebmapTool(pi: ExtensionAPI): void {
 							treeMarkdown: ghMap.treeMarkdown,
 							architecture: ghMap.architecture,
 						},
+						...(ghMap.ok
+							? succeeded("aio-webmap", {
+									url: url.href,
+									urls: ghMap.urls,
+									sources: ghMap.sources,
+									repo: ghMap.repo,
+									tree: ghMap.treeMarkdown,
+								})
+							: failed(
+									"aio-webmap",
+									toolErrorFrom(new Error(ghMap.error ?? ghMap.summary)),
+									{ url: url.href },
+								)),
 					};
 				}
 			}
@@ -100,6 +114,7 @@ export function registerWebmapTool(pi: ExtensionAPI): void {
 					browser,
 					os,
 				},
+				...succeeded("aio-webmap", { url: url.href, urls, sources, llmsUrls }),
 			};
 		},
 	});

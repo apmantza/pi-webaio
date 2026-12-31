@@ -15,6 +15,7 @@
 // aio-webfetch is for. The map tells the agent what's in the repo so
 // it can plan subsequent aio-webfetch calls.
 
+import { githubLoginAllowed, withCallSignal } from "./call-context.ts";
 import { spawn } from "node:child_process";
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -540,6 +541,23 @@ export interface CloneResult {
 	error?: string;
 }
 
+/**
+ * An environment in which git finds no login: no `GIT_*` settings, askpass
+ * helper, config file, credential helper or `.netrc`, and no prompt.
+ */
+function anonymousGitEnv(home: string): NodeJS.ProcessEnv {
+	const kept = Object.entries(process.env).filter(
+		([name]) =>
+			!/^(GIT_|SSH_|XDG_CONFIG_HOME$|GITHUB_TOKEN$|GH_)/i.test(name),
+	);
+	return {
+		...Object.fromEntries(kept),
+		HOME: home,
+		GIT_CONFIG_NOSYSTEM: "1",
+		GIT_TERMINAL_PROMPT: "0",
+	};
+}
+
 export async function cloneRepo(
 	owner: string,
 	repo: string,
@@ -550,13 +568,13 @@ export async function cloneRepo(
 		await mkdir(outDir, { recursive: true });
 
 		// Prefer gh CLI (handles auth, private repos)
-		const ghPath = resolveBinary("gh");
+		const ghPath = githubLoginAllowed() ? resolveBinary("gh") : null;
 		if (ghPath) {
 			await new Promise<void>((resolve, reject) => {
 				const proc = spawn(
 					ghPath,
 					["repo", "clone", `${owner}/${repo}`, outDir, "--", "--depth", "1"],
-					{ stdio: "pipe" },
+					{ stdio: "pipe", signal: withCallSignal() },
 				);
 				let stderr = "";
 				proc.stderr.on("data", (d: Buffer) => (stderr += d));
@@ -577,8 +595,14 @@ export async function cloneRepo(
 		}
 		const gitPath = resolveBinary("git") || "git";
 		await new Promise<void>((resolve, reject) => {
-			const proc = spawn(gitPath, ["clone", "--depth", "1", cloneUrl, outDir], {
+			const args = ["clone", "--depth", "1", cloneUrl, outDir];
+			const anonymous = !githubLoginAllowed();
+			// The empty helper drops any that a git build brings along itself.
+			if (anonymous) args.unshift("-c", "credential.helper=");
+			const proc = spawn(gitPath, args, {
 				stdio: "pipe",
+				signal: withCallSignal(),
+				...(anonymous ? { env: anonymousGitEnv(outDir) } : {}),
 			});
 			let stderr = "";
 			proc.stderr.on("data", (d: Buffer) => (stderr += d));

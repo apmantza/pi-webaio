@@ -1,3 +1,4 @@
+import { contentBudget, failed, succeeded } from "./tool-result.ts";
 import { TOOL_METADATA } from "./lazy.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getResult, listResults } from "../storage.ts";
@@ -16,6 +17,22 @@ export function registerWebresultTool(pi: ExtensionAPI): void {
 							text: `No result found for ID: ${params.id}\n\nRecent results:\n${recent.map((r) => `  - ${r.id}: ${r.url} (${r.source})`).join("\n") || "  (none)"}`,
 						},
 					],
+					...failed(
+						"aio-webresult",
+						{
+							code: "not_found",
+							message: `No result found for ID: ${params.id}`,
+							retryable: false,
+						},
+						{
+							id: params.id,
+							recent: recent.map(({ id, url, source }) => ({
+								id,
+								url,
+								tool: source,
+							})),
+						},
+					),
 				};
 			}
 			const text = [
@@ -37,6 +54,12 @@ export function registerWebresultTool(pi: ExtensionAPI): void {
 					timestamp: stored.createdAt,
 					length: stored.content.length,
 				},
+				...succeeded("aio-webresult", {
+					id: stored.id,
+					url: stored.url,
+					tool: stored.source,
+					...contentBudget()(stored.content),
+				}),
 			};
 		},
 	});
