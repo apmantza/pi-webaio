@@ -1,0 +1,10 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "webaio",
+	"version": "1.2.0",
+	"title": "Web tools",
+	"description": "Search, fetch, map, pull and research the web, with typed results for scripts.",
+	"icon": "public",
+	"default": "on",
+	"requires": ["pi.secrets"]
+}

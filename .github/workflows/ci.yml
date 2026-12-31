@@ -136,6 +136,36 @@ jobs:
           PI_WEBAIO_SHARED_BROWSER_POOL: "0"
         run: npm run test:all
 
+  # The Pi Roam plugin as it ships: packed, unpacked beside a real Pi Roam, then checked, type-checked and
+  # tested there. Its own job because Pi Roam needs Node 26.
+  pi-roam-plugin:
+    name: Pi Roam plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      # yamllint disable-line rule:line-length
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # yamllint disable-line rule:line-length
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          # Pi Roam refuses anything older; "26" gave 26.15.0.
+          node-version: "26.15.1"
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build
+        run: npm run build:dist
+
+      - name: Check and test the packed plugin in Pi Roam
+        run: npm run test:pi-roam
+
   # Simulates pi's real install path: a `git:` install runs `npm install
   # --omit=dev`, which triggers `prepare`. typescript is a devDep and is
   # omitted, so prepare fetches the pinned compiler transiently via npx

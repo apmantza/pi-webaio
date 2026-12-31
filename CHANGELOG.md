@@ -12,6 +12,11 @@ All notable changes to pi-webaio will be documented in this file.
   can hold the provider keys itself (`providers`), forbid paywall bypass, the search Chrome or this machine's
   GitHub login for a call (`policy`), and cancel a call (`signal`). See `docs/sdk.md`.
 
+- **A native Pi Roam plugin.** This package is now also a Pi Roam plugin (`roam/`). All eight tools appear as
+  `webaio__tools__search`, `webaio__tools__fetch` and so on, with typed results for scripts. Each workspace has its own
+  switches and options, service keys lie in Pi Roam's encrypted vault and never reach an agent, and calls show as cards
+  in the transcript. Needs Pi Roam 1.12 or newer. See `roam/README.md`.
+
 - **Typed results in pi's code mode.** Scripts run by pi's `codemode` tool call `tools.aio_websearch(...)`,
   `tools.aio_webfetch(...)` and the other six and get those same fields instead of the text written for the
   model.

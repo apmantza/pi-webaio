@@ -267,6 +267,14 @@ pi-webaio/
 - `src/provider-transport.ts` is the only place a provider key is read and sent. Do not read keys in a client.
 - `src/tools/params.ts` types the parameters; `tests/sdk-host.test.mjs` fails when it and `lazy.ts` differ. `tests/codemode.test.mjs` runs the tools in pi's real code mode.
 
+### Pi Roam plugin (`roam/`)
+
+- A native plugin, not an MCP bridge. Pi Roam loads the TypeScript in `roam/` as it is; `package.json`'s `chord` block names the folder, and the plugin reaches the tools only through `pi-webaio/sdk`.
+- `contract.ts` is the settings kind, `server.ts` holds the keys and makes the keyed requests, `worker.ts` runs the tools in a session, `web.tsx` draws the settings and the cards. `web.tsx` must not import `pi-webaio`: it runs in the page.
+- `SERVICES` in `server.ts` lists the origins each key may go to. A provider client that starts using another origin needs it added there.
+- `roam/plugin.json`'s `version` must equal `package.json`'s; `tests/pi-roam-plugin.test.mjs` fails when they differ, so a release bumps both.
+- `npm run test:pi-roam` (Node 26, network, Chrome) packs this package, installs Pi Roam beside it, and runs Pi Roam's plugin check, the type-check and `roam/test/`. CI runs it as its own job; `npm run lint` and `test:all` do not cover `roam/`.
+
 ### MCP server
 
 - `bin/pi-webaio-mcp.mjs` (registered as the `pi-webaio-mcp` bin) starts a stdio MCP server (`src/mcp-server.ts`) exposing all eight `aio-*` tools to any MCP client (Claude Code, Claude Desktop, etc.) without the pi runtime. Tool logic is shared with the pi extension.
