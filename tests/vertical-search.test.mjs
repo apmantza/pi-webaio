@@ -110,7 +110,8 @@ test("searchGitHub: repositories map to structured items", async () => {
 
 			// Auth came from the pinned token, and the query was encoded.
 			assert.match(stub.requests[0].url, /\/search\/repositories\?q=pi%20webaio/);
-			assert.match(stub.requests[0].url, /sort=stars/);
+			// Recurrence prevented: sorted by stars, a famous repository that mentions the words beat the fitting one.
+			assert.doesNotMatch(stub.requests[0].url, /sort=/);
 			assert.equal(stub.requests[0].headers.Authorization, "Bearer test-token");
 		},
 	);
@@ -774,4 +775,25 @@ test("renderVerticalSearchResults: stars render as a compact meta line", () => {
 		],
 	});
 	assert.match(text, /★ 1,234 · TypeScript/);
+});
+
+// Recurrence prevented: `language:rust` found nothing, `Rust` 1,099 files.
+test("grep.app gets the language's own spelling", async () => {
+	const { grepAppLanguage } = await import("../src/verticals/search-providers.ts");
+	const given = ["rust", "TYPESCRIPT", "js", "c++", "Rust", "emacs lisp", "Jupyter Notebook", "jq", "reStructuredText", "OpenEdge ABL"];
+	assert.deepEqual(given.map(grepAppLanguage), [
+		"Rust",
+		"TypeScript",
+		"JavaScript",
+		"C++",
+		"Rust",
+		"Emacs Lisp",
+		"Jupyter Notebook",
+		"jq",
+		"reStructuredText",
+		"OpenEdge ABL",
+	]);
+	const stub = grepStub(grepResponse({ hits: { total: 0, hits: [] } }));
+	await searchGrepApp("x language:rust", { grepFetch: stub });
+	assert.equal(new URL(stub.calls[0].url).searchParams.get("f.lang"), "Rust");
 });

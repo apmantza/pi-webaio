@@ -11,6 +11,9 @@ import {
 import type { FetchOpts } from "../types.ts";
 import { normalizeInputUrl } from "./utils.ts";
 
+/** URLs of one kind printed; the structured result has all of them. */
+const MAX_LISTED = 100;
+
 export function registerWebmapTool(pi: ExtensionAPI): void {
 	pi.registerTool({
 		...TOOL_METADATA["aio-webmap"],
@@ -73,10 +76,7 @@ export function registerWebmapTool(pi: ExtensionAPI): void {
 					try {
 						const llmsRes = await smartFetch(`${url.origin}/llms.txt`, fetchOpts);
 						if (llmsRes && llmsRes.status < 400) {
-							return llmsRes.text
-								.split(/\n/)
-								.filter((l) => /^https?:\/\//i.test(l.trim()))
-								.map((l) => l.trim());
+							return llmsTxtUrls(llmsRes.text, `${url.origin}/llms.txt`);
 						}
 					} catch {
 						/* ignore */
@@ -90,16 +90,23 @@ export function registerWebmapTool(pi: ExtensionAPI): void {
 			if (urls.length) sources["sitemap-or-nav-or-crawl"] = urls;
 			if (llmsUrls.length) sources["llms.txt"] = llmsUrls;
 
+			const list = (all: string[]) => [
+				...urlsBySite(all.slice(0, MAX_LISTED)),
+				...(all.length > MAX_LISTED ? [`… and ${all.length - MAX_LISTED} more`] : []),
+			];
+			const known = new Set(urls);
+			const llmsOnly = llmsUrls.filter((u) => !known.has(u));
 			const text = [
 				`🌐 Site map for ${url.href}`,
-				`\nDiscovered ${urls.length} pages via sitemaps/robots/nav/crawl.`,
-				llmsUrls.length > 0 ? `\nFound ${llmsUrls.length} entries in llms.txt` : "",
-				"\n\nFirst 50 pages:",
-				...urls.slice(0, 50).map((u, i) => `${i + 1}. ${u}`),
-				urls.length > 50 ? `\n... and ${urls.length - 50} more` : "",
-				llmsUrls.length > 0
-					? `\n\nllms.txt entries:\n${llmsUrls.map((u) => `  - ${u}`).join("\n")}`
-					: "",
+				`Discovered ${urls.length} pages via sitemaps/robots/nav/crawl.`,
+				...list(urls),
+				...(llmsUrls.length
+					? [
+							"",
+							`Found ${llmsUrls.length} entries in llms.txt${llmsOnly.length < llmsUrls.length ? `, ${llmsOnly.length} not listed above` : ""}:`,
+							...list(llmsOnly),
+						]
+					: []),
 			].join("\n");
 
 			return {
@@ -124,7 +131,7 @@ export function registerWebmapTool(pi: ExtensionAPI): void {
  * Render a GitHubMapResult as a readable text block for the agent.
  * Keeps both the high-level summary and the file tree / feature lists.
  */
-function renderGitHubMap(
+export function renderGitHubMap(
 	map: import("../github-map.ts").GitHubMapResult,
 ): string {
 	if (!map.ok) {
@@ -141,21 +148,62 @@ function renderGitHubMap(
 		lines.push(map.treeMarkdown);
 	}
 
-	// Per-source URL lists (capped so the chat doesn't blow up)
-	const sourceLines: string[] = [];
-	for (const [src, urls] of Object.entries(map.sources)) {
-		if (urls.length === 0) continue;
-		const preview = urls.slice(0, 5);
-		const more =
-			urls.length > preview.length ? ` …+${urls.length - preview.length}` : "";
-		sourceLines.push(`**${src}** (${urls.length}):`);
-		for (const u of preview) sourceLines.push(`  - ${u}`);
-		sourceLines.push(more ? `  ${more}` : "");
-	}
-	if (sourceLines.length > 0) {
-		lines.push("## URLs by source\n");
-		lines.push(sourceLines.join("\n"));
-	}
+	const listed = Object.entries(map.sources).flatMap(([source, urls]) =>
+		// What the tree or list above already shows is not repeated.
+		!urls.length ||
+		map.treeMarkdown?.includes(urls[0]) ||
+		(source === "github-api:tags" &&
+			urls.every((url) => map.sources["github-api:releases"]?.includes(url)))
+			? []
+			: [`- ${source.replace("github-api:", "")} (${urls.length}): ${shortUrlList(urls)}`],
+	);
+	if (listed.length) lines.push("## URLs by source\n", ...listed);
 
 	return lines.join("\n");
+}
+
+/** A few URLs with their shared beginning written once: `https://github.com/o/r/pull/{12, 9, 4, …+17}`. */
+function shortUrlList(urls: string[], shown = 5): string {
+	if (urls.length === 1) return urls[0];
+	const preview = urls.slice(0, shown);
+	const more = urls.length > shown ? `, …+${urls.length - shown}` : "";
+	let prefix = preview[0].slice(0, preview[0].lastIndexOf("/") + 1);
+	while (!preview.every((url) => url.startsWith(prefix))) {
+		prefix = prefix.slice(0, prefix.lastIndexOf("/", prefix.length - 2) + 1);
+	}
+	return `${prefix}{${preview.map((url) => url.slice(prefix.length)).join(", ")}${more}}`;
+}
+
+/** One line per URL, with the site they share written once above its paths. */
+export function urlsBySite(urls: string[]): string[] {
+	const sites = new Map<string, string[]>();
+	for (const url of urls) {
+		const origin = URL.canParse(url) ? new URL(url).origin : "";
+		// Only when the address is written that way: "https://A.example:443/x" stays whole.
+		const site = url.startsWith(`${origin}/`) ? origin : "";
+		sites.set(site, [...(sites.get(site) ?? []), url]);
+	}
+	return [...sites].flatMap(([site, own]) =>
+		own.length === 1 || !site
+			? own.map((url) => `- ${url}`)
+			: [`On ${site}:`, ...own.map((url) => `- ${url.slice(site.length)}`)],
+	);
+}
+
+// In turn: `](<a b>)`, `](a_(b) "title")`, `[x]: a`, and an address that starts a line or list item.
+// No part of it can cross a line, or a long file would take minutes.
+const LLMS_TXT_LINK =
+	/\]\([ \t]*(?:<([^<>\n]+)>|((?:[^\s()<>]|\([^\s()]*\))+))|^[ \t]*\[[^\]\n]*\]:[ \t]*<?((?:https?:|\.{0,2}\/)[^\s<>]+)|^[ \t]*(?:(?:[-*+]|\d{1,3}\.)[ \t]+)?<?(https?:\/\/[^\s<>]+)/gim;
+
+/** The links of an llms.txt: bare URLs and Markdown links, each once. */
+export function llmsTxtUrls(text: string, base: string): string[] {
+	const found = new Set<string>();
+	for (const [, angled, link, defined, bare] of text.matchAll(LLMS_TXT_LINK)) {
+		const address = (angled ?? link ?? defined ?? (bare?.includes("(") ? bare : bare?.replace(/[):,.;]{1,5}$/, "")))
+			?.replace(/\\([!-/:-@[-`{-~])/g, "$1") // Markdown's escapes
+			.replaceAll("&amp;", "&");
+		const url = address && URL.canParse(address, base) ? new URL(address, base) : null;
+		if (url && /^https?:$/.test(url.protocol)) found.add(url.href);
+	}
+	return [...found];
 }

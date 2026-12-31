@@ -4,7 +4,7 @@ import { TOOL_METADATA } from "./lazy.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { searchWeb } from "../search.ts";
+import { searchWeb, tidySnippet } from "../search.ts";
 import { loadGoggles, type GogglesInput } from "../goggles.ts";
 import { pullPageEnhanced } from "../content.ts";
 import { getLatestChromeProfile, DEFAULT_OS } from "../fetch.ts";
@@ -58,6 +58,11 @@ export function resolveOutDir(
 		return resolve(process.cwd(), ".pi", "webaio-research", outDir);
 	}
 	return resolve(process.cwd(), ".pi", "webaio-research", defaultName);
+}
+
+/** The start of a source's best passage, on one line. */
+function bestLine({ heading, quote }: EvidenceEntry): string {
+	return `${heading ? `${heading} › ` : ""}${tidySnippet(quote)}`;
 }
 
 /**
@@ -227,7 +232,7 @@ export function registerWebresearchTool(pi: ExtensionAPI): void {
 						const deadRecord: FetchedSourceRecord = {
 							id: source.id,
 							url: source.url,
-							title: source.title,
+							title: tidySnippet(source.title),
 							domain: source.domain,
 							primary: isPrimarySource(source.domain),
 							ok: false,
@@ -256,7 +261,8 @@ export function registerWebresearchTool(pi: ExtensionAPI): void {
 					const record: FetchedSourceRecord = {
 						id: source.id,
 						url: source.url,
-						title: (result.ok ? result.title : source.title) || source.title,
+						// On one line, or it could write lines of its own into the answer and the bundle.
+						title: tidySnippet((result.ok ? result.title : "") || source.title),
 						domain: source.domain,
 						primary: isPrimarySource(source.domain),
 						ok: result.ok,
@@ -393,12 +399,20 @@ export function registerWebresearchTool(pi: ExtensionAPI): void {
 				`Query: "${query}"${allQueries.length > 1 ? ` (+${allQueries.length - 1} sub-quer${allQueries.length - 1 === 1 ? "y" : "ies"})` : ""}`,
 				`Sources consulted: ${ranked.length}  |  fetched: ${fetched.length}  |  primary: ${primaryCount}`,
 				`Reachability: ${okCount} ok, ${skippedCount} skipped (anti-bot), ${deadCount} dead`,
-				indexBuilt
-					? `BM25 index built at ${join(bundleDir, "sources")} — query it with aio-webquery`
-					: "",
 				`Claim stance (heuristic, non-authoritative): ${stance.verdict} (${stance.supportingCount} supporting, ${stance.conflictingCount} conflicting, ${stance.neutralCount} neutral) — keyword/pattern-based, not semantic entailment; verify before treating as fact.`,
+				"\n[UNTRUSTED WEB CONTENT START]",
+				...fetched.map((f) => {
+					const quote = evidence.find((e) => e.sourceId === f.id);
+					const where = f.file ? ` → ${f.file}` : f.ok ? "" : ` (${f.reachability})`;
+					const best = quote ? `\n   ${bestLine(quote)}` : "";
+					return `${f.id}. ${f.title || f.url}${where}\n   ${f.url}${best}`.replace(
+						/untrusted web content/gi, // only the lines around the list may say so
+						"web content",
+					);
+				}),
+				"[UNTRUSTED WEB CONTENT END]",
 				shouldWrite
-					? `\nNext: read ${join(bundleDir, "reports", "EVIDENCE.md")} and fill in ${join(bundleDir, "reports", "CLAIMS.md")}. See ${join(bundleDir, "STANCE.md")} for a non-authoritative candidate stance.`
+					? `\nIn that directory: reports/EVIDENCE.md has longer quotes, reports/CLAIMS.md is yours to fill in, STANCE.md explains the stance.${indexBuilt ? ` aio-webquery with dir "${join(bundleDir, "sources")}" searches the sources.` : ""}`
 					: "",
 			]
 				.filter(Boolean)

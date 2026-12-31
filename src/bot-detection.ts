@@ -231,23 +231,32 @@ const AUTH_HOSTNAME_PREFIXES = [
 	"idp.",
 ];
 
-/** Content patterns that indicate a login wall when combined with a hostname redirect. */
-const LOGIN_CONTENT_PATTERNS = [
-	"sign in",
-	"log in",
-	"authentication required",
-	"create an account to continue",
-	"login to continue",
-	"please sign in",
-	"please log in",
-];
+/** A title with a part that says only this: "Acme | Sign in", not "Add sign in with Google" or "Login form". */
+const LOGIN_TITLE =
+	/(?:^|\s[|·•–—-]\s|[:;]\s)\s*(?:please )?(?:(?:sign|log)[ -]?in(?=\s*(?:$|[|·•:–—/&-]|(?:to|or|page|with your)\b))|log into\b|authentication required\b)/i;
+const LOGIN_PATH =
+	/\/(?:login|log-in|signin|sign-in|sign_in|sso|auth|oauth2?|sessions?\/new)(?:[/.]|$)/i;
+/** Docs about signing in have such a path before they move, too. */
+const ABOUT_LOGIN = /auth|sso|log-?in|sign[-_]?in/i;
+
+/** Whether a page has a password box. Reads the page once, so its size is no matter. */
+function hasPasswordField(html: string): boolean {
+	for (const { index } of html.matchAll(/\btype\s*=\s*["']?password\b/gi)) {
+		const before = html.slice(Math.max(0, index - 1000), index).toLowerCase();
+		const tag = before.lastIndexOf("<input");
+		// Still inside that tag: a ">" may stand in an attribute's quotes.
+		if (tag >= 0 && !before.slice(tag).replace(/"[^"]*"|'[^']*'/g, "").includes(">")) return true;
+	}
+	return false;
+}
 
 /**
  * Detects redirect-to-login pages: sites that return 200 but redirect to an
  * auth domain or serve a login form instead of the requested content.
  *
- * Only triggers when the response was redirected to a different hostname —
- * this avoids false positives on pages that legitimately mention "sign in".
+ * Only triggers when the response was redirected to a different hostname, and then
+ * for a known login host or for a page that is a login page by its path, title or
+ * password field.
  */
 export function detectLoginRedirect(
 	requestedUrl: string,
@@ -274,8 +283,15 @@ export function detectLoginRedirect(
 			return `redirected to login (${final.hostname})`;
 		}
 
-		const sample = html.slice(0, 20000).toLowerCase();
-		if (LOGIN_CONTENT_PATTERNS.some((p) => sample.includes(p))) {
+		// A "Sign in" link says nothing: most sites have one in their menu, also after a
+		// move to another host. The page itself has to be the login page.
+		const title = html.slice(0, 20000).match(/<title[^>]*>([^<]*)/i)?.[1] ?? "";
+		if (
+			LOGIN_TITLE.test(title.trim()) ||
+			(LOGIN_PATH.test(final.pathname) && !ABOUT_LOGIN.test(requested.pathname)) ||
+			// The same page on another host may have a login box in its header.
+			(requested.pathname !== final.pathname && hasPasswordField(html))
+		) {
 			return `redirected to login page (${final.hostname})`;
 		}
 	} catch {

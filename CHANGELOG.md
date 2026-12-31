@@ -107,6 +107,20 @@ All notable changes to pi-webaio will be documented in this file.
   default of 8 gave 15 or more. Snippets are one line of at most 300 characters, the site is no longer repeated beside
   an address that shows it, and addresses lose tracking parameters but keep their `www.`.
 
+- **Results take less room and say more.** `aio-webresearch` now lists its sources, each with its address and best
+  passage, instead of only counting them. `aio-webmap` writes a shared site or folder once, drops lists it already
+  showed, and a GitHub map gives a short README excerpt (about half the size on a typical repository). Answer mode no
+  longer prints the output path twice.
+
+- **Passages carry the right heading.** With several sections in one passage, answer mode, `aio-webquery` and
+  `aio-webresearch` named the section before it. Research quotes start at the sentence that answers. Long lists and tables are now split between rows, not inside them.
+
+- **More searches find something.** Yahoo's current page layout is read again; `source: "grep.app"` accepts language
+  names in any case (`language:rust`), and GitHub search ranks by best match instead of by stars alone.
+
+- **A moved site is no longer taken for a login page** because its menu says "Sign in"; `docs.anthropic.com` was
+  reported as unreachable. `aio-webmap` also reads the Markdown links of an `llms.txt`.
+
 - **Google results are easier to open.** Google opens only about two of its wrapped links per results page to a program.
   Those are now read from the redirect without loading the page, the rest rank after every result with a real address, with their site named, and
   `aio-webfetch` still opens them. When Google answers with its verification page instead, the fetch fails as `blocked`

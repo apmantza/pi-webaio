@@ -281,9 +281,11 @@ export function parseYahooResults(html: string): SearchResult[] {
 	const { document } = parseHTML(html);
 	const results: SearchResult[] = [];
 
-	for (const el of document.querySelectorAll(
-		"#web li, ol.searchCenterMiddle li",
-	)) {
+	// Results are `.algo` blocks, inside `<li>` or (since late 2026) plain `<div>`s.
+	const blocks = document.querySelectorAll(".algo");
+	for (const el of blocks.length
+		? blocks
+		: document.querySelectorAll("#web li, ol.searchCenterMiddle li")) {
 		const a = el.querySelector("a");
 		if (!a) continue;
 		const rawUrl = a.getAttribute("href") || "";
@@ -304,7 +306,7 @@ export function parseYahooResults(html: string): SearchResult[] {
 			const ru = u.searchParams.get("RU") || u.searchParams.get("ru");
 			if (ru) {
 				url = decodeURIComponent(ru);
-			} else if (u.hostname === "r.search.yahoo.com") {
+			} else if (u.hostname.endsWith(".search.yahoo.com")) {
 				const match = u.pathname.match(/\/RU=([^/]+)\//);
 				if (match?.[1]) url = decodeURIComponent(match[1]);
 			} else {
@@ -320,6 +322,7 @@ export function parseYahooResults(html: string): SearchResult[] {
 				"search.yahoo.com",
 				"video.search.yahoo.com",
 				"r.search.yahoo.com",
+				"rd.search.yahoo.com",
 			])
 		)
 			continue;
