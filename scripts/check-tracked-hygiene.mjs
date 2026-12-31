@@ -45,6 +45,7 @@ export const ALLOWED_TOP_DIRS = new Set([
 	"bin",
 	"docs",
 	"extractors",
+	"roam",
 	"scripts",
 	"src",
 	"tests",
