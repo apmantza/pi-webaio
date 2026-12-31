@@ -12,6 +12,8 @@ function setup(overrides = {}) {
 			},
 		},
 		{
+			// FireCrawl needs no key: without this the test asks it for real.
+			searchFirecrawl: async () => ({ results: [], latencyMs: 0, status: "skipped" }),
 			loadGoggles: async () => ({ name: "test", rules: [] }),
 			searchWeb: async () => ({
 				results: [

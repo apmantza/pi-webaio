@@ -3,6 +3,10 @@ import { test } from "node:test";
 import { registerWebsearchTool } from "../src/tools/websearch.ts";
 import { buildEngineStatusMap } from "../src/search.ts";
 
+// Recurrence prevented: FireCrawl needs no key, so these tests asked it for real and its answers
+// changed which results came last.
+const noFirecrawl = async () => ({ results: [], latencyMs: 0, status: "skipped" });
+
 test("websearch google:false skips Google; Reddit only runs when requested", async () => {
 	let googleCalls = 0;
 	let redditCalls = 0;
@@ -15,6 +19,7 @@ test("websearch google:false skips Google; Reddit only runs when requested", asy
 			},
 		},
 		{
+			searchFirecrawl: noFirecrawl,
 			loadGoggles: async () => ({ name: "test", rules: [] }),
 			searchWeb: async () => ({
 				results: [
@@ -97,6 +102,7 @@ test("websearch returns at the response target and marks late Reddit as timeout"
 			},
 		},
 		{
+			searchFirecrawl: noFirecrawl,
 			loadGoggles: async () => ({ name: "test", rules: [] }),
 			searchWeb: async (_query, _goggles, options) => {
 				observedEngineDeadline = options?.engineDeadlineMs ?? 0;
@@ -178,6 +184,7 @@ test("websearch synthesizes HTTP engine timeouts when HTTP misses the response t
 			},
 		},
 		{
+			searchFirecrawl: noFirecrawl,
 			loadGoggles: async () => ({ name: "test", rules: [] }),
 			searchWeb: async () => new Promise(() => {}),
 			ensureChrome: async () => ({ running: true, ready: true }),
@@ -232,6 +239,7 @@ test("websearch classifies searchReddit's own response-budget miss as timeout, n
 			},
 		},
 		{
+			searchFirecrawl: noFirecrawl,
 			loadGoggles: async () => ({ name: "test", rules: [] }),
 			searchWeb: async () => ({
 				results: [
@@ -295,6 +303,7 @@ test("websearch runs Reddit beside Google, not after it", async () => {
 			},
 		},
 		{
+			searchFirecrawl: noFirecrawl,
 			loadGoggles: async () => ({ name: "test", rules: [] }),
 			searchWeb: async () => ({
 				results: [
@@ -359,6 +368,7 @@ async function searchWith(google, params, deps = {}) {
 	registerWebsearchTool(
 		{ registerTool: (tool) => registered.push(tool) },
 		{
+			searchFirecrawl: noFirecrawl,
 			loadGoggles: async () => ({ name: "test", rules: [] }),
 			searchWeb: async () => ({
 				results: Array.from({ length: 10 }, (_, n) => hit(n)),
