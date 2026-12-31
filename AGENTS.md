@@ -48,6 +48,7 @@ This file holds rules and traps only. Do not add what is recorded elsewhere:
 ### Pi Roam plugin (`roam/`)
 
 - Pi Roam loads this TypeScript as it is, and it reaches the tools only through `pi-webaio/sdk`. It runs in a session's worker on Pi Roam's server, also when the session works on a remote machine.
+- A new tool parameter needs a decision in `worker.ts`: offer it, or name it under `withheld` with the reason. The type-check fails until then.
 - `contract.ts` is the settings, `server.ts` holds the keys, `worker.ts` runs the tools, `web.tsx` draws. `web.tsx` runs in the page and must not import `pi-webaio`.
 - `SERVICES` in `server.ts` lists the origins each key may go to. A provider that starts using another origin needs it there.
 - `npm run lint` and `test:all` do not cover `roam/`; `npm run test:pi-roam` does (Node 26, network, Chrome).
