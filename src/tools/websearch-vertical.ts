@@ -6,7 +6,7 @@ import {
 	type VerticalSearchSource,
 	type VerticalSearchType,
 } from "../verticals/search-providers.ts";
-import { failed, succeeded } from "./tool-result.ts";
+import { failed, succeeded, type ToolOutcome } from "./tool-result.ts";
 import { hostnameOf, type SearchRow } from "./websearch-output.ts";
 
 /** Search one platform. It needs no browser and none of the web search's time limits. */
@@ -21,7 +21,12 @@ export async function runVerticalSearchMode(
 		compact: boolean;
 		signal?: AbortSignal;
 	},
-) {
+): Promise<
+	{
+		content: { type: "text"; text: string }[];
+		details: Record<string, unknown>;
+	} & ToolOutcome
+> {
 	const vertical = await impl(source, query, {
 		max: options.max,
 		type: options.type,

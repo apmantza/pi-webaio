@@ -18,7 +18,7 @@ import {
 import type { SearchResult } from "../types.ts";
 import type { ToolOutputs } from "./output-schemas.ts";
 import type { SearchProviderProgress } from "./search-render.ts";
-import { failed, succeeded } from "./tool-result.ts";
+import { failed, succeeded, type ToolOutcome } from "./tool-result.ts";
 import {
 	BONUS_LANES,
 	bonusEngineStatus,
@@ -46,7 +46,7 @@ export function webOutput(
 	results: SearchResult[],
 	providers: SearchProviderProgress[],
 	engineStatus: EngineStatusMap | undefined,
-) {
+): ToolOutcome {
 	const engines: NonNullable<ToolOutputs["aio-websearch"]["engines"]> = {};
 	for (const { id, status, count, latencyMs } of providers) {
 		const entry = engineStatus?.[id as keyof EngineStatusMap];

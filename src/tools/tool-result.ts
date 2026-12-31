@@ -180,6 +180,13 @@ export function failed<N extends ToolName>(
 	};
 }
 
+/**
+ * What `succeeded()` and `failed()` make. Name it as the return type of an
+ * exported function: the inferred type refers to a package that a linked install
+ * keeps elsewhere, and the build then fails (TS2883).
+ */
+export type ToolOutcome = ReturnType<typeof succeeded> | ReturnType<typeof failed>;
+
 /** Hands out page text until the call's limit is used up. */
 export function contentBudget(limit = MAX_CONTENT_BYTES) {
 	let left = limit;
