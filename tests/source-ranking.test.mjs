@@ -1,13 +1,12 @@
 import assert from "node:assert";
 import test from "node:test";
+import { domainFromGoogleCite } from "../src/domain.ts";
+import { scoreAndRankResults, ENGINE_WEIGHTS } from "../src/search-ranking.ts";
 import {
 	classifySourceType,
 	sourceTypePriority,
 	inferPreferredDomains,
-	scoreAndRankResults,
-	domainFromGoogleCite,
-	ENGINE_WEIGHTS,
-} from "../src/search.ts";
+} from "../src/source-type.ts";
 
 // ─── classifySourceType (issue #61) ────────────────────────────────
 

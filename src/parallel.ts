@@ -25,7 +25,7 @@ import { debug } from "./debug.ts";
 import { providerAvailable, providerFetch } from "./provider-transport.ts";
 import { createCooldown } from "./retry-policy.ts";
 import { stripWww } from "./domain.ts";
-import type { EngineStatus } from "./search.ts";
+import type { EngineStatus } from "./search-status.ts";
 
 /** Default search mode: `basic` balances latency and quality (turbo is fastest but shallow; advanced is highest quality but slower). */
 const DEFAULT_SEARCH_MODE = "basic";

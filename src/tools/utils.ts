@@ -204,7 +204,7 @@ export function frontmatter(
  * they are one page.
  *
  * There used to be two canonicalizers of different strength (issue #165 F22):
- * `search.ts` `canonicalizeUrl()` (host case, trailing slash, tracking params)
+ * `search-dedup.ts` `canonicalizeUrl()` (host case, trailing slash, tracking params)
  * and `request-queue.ts` `canonicalQueueUrl()` (hash/search only). The pull path
  * used the weak one while completion was decided by the file, which is how two
  * queue entries came to write one file. The queue now takes this function as its

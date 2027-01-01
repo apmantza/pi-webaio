@@ -71,7 +71,7 @@ Do not paste private tokens, cookies, or paywalled/private content into public i
 |------|-------|-------|
 | Extension entry | `index.ts`, `src/tools/*.ts` | Registers the six pi tools and TUI renderers. |
 | Fetch pipeline | `src/content.ts`, `src/fetch.ts`, `src/tools/webfetch.ts` | URL fetch, extraction, formatting, summarization, errors. |
-| Search | `src/search.ts`, `src/google-ai.ts`, `extractors/`, `bin/` | HTTP search engines plus Google CDP child processes. |
+| Search | `src/search*.ts`, `src/google-ai.ts`, `extractors/`, `bin/` | HTTP search engines plus Google CDP child processes. |
 | Discovery/pull | `src/discovery.ts`, `src/tools/webmap.ts`, `src/tools/webpull.ts` | Site mapping, crawl/pull, compilation. |
 | GitHub handling | `src/github-pipeline.ts`, `src/github-api.ts`, `src/github-map.ts` | GitHub URL special cases and repo mapping. |
 | Vertical extractors | `src/verticals/` | API-first extractors for known sites. |
@@ -101,13 +101,13 @@ Extractor guidelines:
 
 ## Adding or improving a search engine
 
-Search engines live in `src/search.ts` unless they require browser/CDP support.
+Search engines live in `src/search.ts` and their parsers in `src/search-engines.ts`, unless they require browser/CDP support.
 
 1. Add a fetch URL and parser.
 2. Parse title, URL, snippet, and domain.
 3. Filter out the search engine's own navigation/redirect URLs.
 4. Add the engine to the parallel search list and result counts.
-5. Update `ENGINE_WEIGHTS` if the engine should affect ranking.
+5. Update `ENGINE_WEIGHTS` in `src/search-ranking.ts` if the engine should affect ranking.
 6. Add parser fixtures/tests.
 7. Update `docs/features.md` and `docs/tools.md` when user-visible behavior changes.
 

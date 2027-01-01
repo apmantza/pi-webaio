@@ -1,6 +1,6 @@
 // ─── Source trust-tier + evidence-quality grading (roadmap F2) ──────────
 // A higher-level layer built ON TOP of the existing `sourceType` classifier
-// in search.ts (issue #61). It does NOT re-derive source types — it reuses
+// in source-type.ts (issue #61). It does NOT re-derive source types — it reuses
 // `classifySourceType` and maps each type onto a coarse trust tier, then
 // computes set-level evidence-quality caveats (community-only, low-diversity,
 // bot-check, possible-conflict) for use in source selection now and the
@@ -8,8 +8,8 @@
 //
 // Everything here is pure and deterministic — no network, no LLM calls.
 
-import { classifySourceType, extractDomain } from "./search.ts";
-import { stripWww } from "./domain.ts";
+import { classifySourceType } from "./source-type.ts";
+import { extractDomain, stripWww } from "./domain.ts";
 import type { SourceType } from "./types.ts";
 
 /**

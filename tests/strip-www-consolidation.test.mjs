@@ -7,8 +7,8 @@
 // named local duplicate of the exported seam in `goggles.ts`, which is the
 // clearest drift hazard in the set because it looks intentional.
 //
-// The seam now lives in `src/domain.ts` (a leaf), not `src/search.ts`: search.ts
-// imports goggles.ts, so having goggles import search.ts back would cycle.
+// The seam now lives in `src/domain.ts` (a leaf), not in search code:
+// search-ranking.ts imports goggles.ts, so having goggles import it back would cycle.
 //
 // Consolidation verdict: FOLD. Deleting the helper and inlining the one-liner at
 // six sites would concentrate nothing — it would relocate the same line and
@@ -26,7 +26,6 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { stripWww } from "../src/domain.ts";
-import { stripWww as stripWwwViaSearch } from "../src/search.ts";
 import { blankCommentsAndStrings, blankCommentsOnly } from "./helpers.mjs";
 
 // ─── Behaviour of the canonical rule ──────────────────────────────────
@@ -44,14 +43,6 @@ test("#167: does not strip an embedded www (only a leading label)", () => {
 test("#167: case-folds, so a host harvested from a URL cannot miss the rule", () => {
 	assert.equal(stripWww("WWW.Example.COM"), "example.com");
 	assert.equal(stripWww("WWW.Example.COM"), stripWww("www.example.com"));
-});
-
-test("#167: search.ts re-exports the same function object (no second copy)", () => {
-	assert.equal(
-		stripWwwViaSearch,
-		stripWww,
-		"search.ts must re-export the leaf, not keep its own implementation",
-	);
 });
 
 // ─── Detector: nobody re-spells the rule ──────────────────────────────

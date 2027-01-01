@@ -20,11 +20,11 @@
 import assert from "node:assert";
 import test from "node:test";
 import {
-	parseYahooResults,
 	canonicalizeUrl,
-	buildResultBuckets,
 	dropGoogleRedirectDuplicates,
-} from "../src/search.ts";
+} from "../src/search-dedup.ts";
+import { parseYahooResults } from "../src/search-engines.ts";
+import { buildResultBuckets } from "../src/search-ranking.ts";
 
 // Shape captured from the live SERP (2026-10-31, query "zustand persist
 // middleware migrate version"). Real anchor textContent was:

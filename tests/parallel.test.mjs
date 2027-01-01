@@ -9,7 +9,8 @@ import {
 	resetParallelRateLimit,
 } from "../src/parallel.ts";
 import { resolveParallelConfigKey } from "../src/config.ts";
-import { ENGINE_WEIGHTS, buildEngineStatusMap } from "../src/search.ts";
+import { ENGINE_WEIGHTS } from "../src/search-ranking.ts";
+import { buildEngineStatusMap } from "../src/search-status.ts";
 import { TOOL_METADATA } from "../src/tools/lazy.ts";
 import { isolateApiClient, jsonResponse, mockFetch } from "./helpers.mjs";
 
@@ -369,7 +370,7 @@ test("fetchParallel names a network error", async () => {
 	assert.equal(errors[0].error, "connection reset");
 });
 
-// ─── Search-engine wiring (src/search.ts) ───────────────────────────
+// ─── Search-engine wiring (search-ranking.ts, search-status.ts) ───────────────────────────
 
 test("parallel is a weighted engine on par with TinyFish", () => {
 	assert.equal(ENGINE_WEIGHTS.parallel, 4);

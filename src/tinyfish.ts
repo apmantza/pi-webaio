@@ -15,7 +15,7 @@
 import { debug } from "./debug.ts";
 import { providerAvailable, providerFetch } from "./provider-transport.ts";
 import { stripWww } from "./domain.ts";
-import type { EngineStatus } from "./search.ts";
+import type { EngineStatus } from "./search-status.ts";
 
 // ─── API key resolution ────────────────────────────────────────────
 

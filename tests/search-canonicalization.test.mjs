@@ -9,16 +9,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { isGoogleRedirectUrl } from "../src/client-redirect.ts";
+import { domainFromGoogleCite } from "../src/domain.ts";
+import {
+	canonicalizeUrl,
+	dropGoogleRedirectDuplicates,
+	withoutTracking,
+} from "../src/search-dedup.ts";
 import {
 	buildResultBuckets,
-	canonicalizeUrl,
-	domainFromGoogleCite,
-	dropGoogleRedirectDuplicates,
-	isGoogleRedirectUrl,
 	scoreAndRankResults,
-	tidySnippet,
-	withoutTracking,
-} from "../src/search.ts";
+} from "../src/search-ranking.ts";
+import { tidySnippet } from "../src/search-text.ts";
 
 test("canonicalizeUrl strips tracking params, fragments, host case, default port, trailing slash", () => {
 	const variants = [

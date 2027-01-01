@@ -21,7 +21,7 @@ import { debug } from "./debug.ts";
 import { providerFetch } from "./provider-transport.ts";
 import { createCooldown } from "./retry-policy.ts";
 import { stripWww } from "./domain.ts";
-import type { EngineStatus } from "./search.ts";
+import type { EngineStatus } from "./search-status.ts";
 
 // ─── Rate-limit cooldown (in-memory) ───────────────────────────────
 
