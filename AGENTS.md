@@ -28,7 +28,7 @@ This file holds rules and traps only. Do not add what is recorded elsewhere:
 | Entry points | `pi-entry.mjs` and `index.ts` (pi), `src/mcp-server.ts`, `src/cli.ts`, `src/sdk.ts`, `roam/`, `src/webfetch.ts` (`pi-webaio/webfetch`) |
 | Tools | `src/tools/web*.ts`; parameters `params.ts`, registration `lazy.ts`, typed results `tool-result.ts` and `output-schemas.ts`, errors `fetch-error.ts` |
 | Fetching | `src/content.ts` (what to try, in which order), `src/fetch.ts` (requests, retries, browser), `src/verticals/` (site readers), `src/github-*.ts`, `src/paywall*.ts` |
-| Searching | `src/search.ts` (DDG, Brave, Yahoo, Bing), `src/tools/websearch.ts` (all lanes and the deadline), `src/verticals/search-providers.ts` (`source:`) |
+| Searching | `src/search.ts` (DDG, Brave, Yahoo, Bing), `src/tools/websearch.ts` (order of the steps, deadline) with `websearch-lanes.ts` (each source), `-output.ts`, `-progress.ts` and `-vertical.ts`, `src/verticals/search-providers.ts` (`source:`) |
 | Chrome for Google and Reddit | `src/google-ai.ts`, `bin/launch.mjs`, `bin/cdp.mjs`, `bin/google-cdp-broker.mjs`, `extractors/` |
 | Safety | `src/security.ts` (private addresses, secrets), `src/redact.ts`, `src/injection.ts`, `src/sanitizer.ts` |
 | Chunks and local search | `src/chunker.ts`, `src/bm25.ts`, `src/prune-markdown.ts`, `src/webquery-index.ts` |
