@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { setConfigDir } from "../src/config.ts";
 import { registerWebsearchTool } from "../src/tools/websearch.ts";
-import { buildEngineStatusMap } from "../src/search.ts";
+import { buildEngineStatusMap } from "../src/search-status.ts";
 
 // A developer's own Brave key would add an engine to these searches.
 delete process.env.BRAVE_API_KEY;

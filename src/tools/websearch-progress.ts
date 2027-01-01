@@ -2,7 +2,7 @@
 // provider, changed as each lane settles and sent again with every tick so the
 // view animates. The text the agent gets is not affected.
 
-import type { EngineStatusMap } from "../search.ts";
+import type { EngineStatusMap } from "../search-status.ts";
 import {
 	providerFromEngineStatus,
 	SPINNER_INTERVAL_MS,

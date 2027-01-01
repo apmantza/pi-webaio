@@ -1,11 +1,8 @@
 import assert from "node:assert";
 import test from "node:test";
-import {
-	searchWeb,
-	engineStatusNotes,
-	sessionEngineHealth,
-	ENGINE_DEADLINE_MS,
-} from "../src/search.ts";
+import { sessionEngineHealth } from "../src/search-health.ts";
+import { engineStatusNotes } from "../src/search-status.ts";
+import { searchWeb, ENGINE_DEADLINE_MS } from "../src/search.ts";
 
 // ─── Per-engine deadline (P3) ──────────────────────────────────────
 // `searchWeb` used to await ALL four engines via `Promise.all` with no

@@ -31,7 +31,7 @@ export const SPINNER_FRAMES = [
 export const SPINNER_INTERVAL_MS = 100;
 
 import { Text } from "./tui-compat.ts";
-import type { EngineStatus } from "../search.ts";
+import type { EngineStatus } from "../search-status.ts";
 
 /** Lifecycle of one search provider row in the TUI. */
 export type SearchProviderStatus =

@@ -11,19 +11,20 @@ import {
 	type googleSearch,
 } from "../google-ai.ts";
 import { parallelAvailable, type searchParallel } from "../parallel.ts";
+import { isGoogleRedirectUrl } from "../client-redirect.ts";
+import { domainFromGoogleCite, extractDomain } from "../domain.ts";
+import { braveAvailable } from "../search-engines.ts";
 import {
-	braveAvailable,
-	buildEngineStatusMap,
-	domainFromGoogleCite,
-	extractDomain,
-	isGoogleRedirectUrl,
 	recordProviderNetworkFailure,
+	type isProviderAvailable,
+} from "../search-health.ts";
+import {
+	buildEngineStatusMap,
 	type EngineOutcome,
 	type EngineStatus,
 	type EngineStatusMap,
-	type isProviderAvailable,
-	type searchWeb,
-} from "../search.ts";
+} from "../search-status.ts";
+import { type searchWeb } from "../search.ts";
 import { shouldRunGoogle, shouldRunReddit } from "../search-orchestration.ts";
 import type { searchFirecrawl } from "../firecrawl.ts";
 import { tinyfishAvailable, type searchTinyfish } from "../tinyfish.ts";

@@ -9,7 +9,7 @@ import {
 	loadGoggles,
 	computeGogglesBonus,
 } from "../src/goggles.ts";
-import { ENGINE_WEIGHTS, scoreAndRankResults } from "../src/search.ts";
+import { ENGINE_WEIGHTS, scoreAndRankResults } from "../src/search-ranking.ts";
 
 // ─── Preset lookup / parsing ────────────────────────────────────────
 

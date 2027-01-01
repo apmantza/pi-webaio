@@ -1,10 +1,10 @@
 import assert from "node:assert";
 import test from "node:test";
 import {
-	renderSearchResults,
 	engineStatusNotes,
 	buildEngineStatusMap,
-} from "../src/search.ts";
+} from "../src/search-status.ts";
+import { renderSearchResults } from "../src/search-text.ts";
 
 // ─── UX3: compact search mode ──────────────────────────────────────
 // `aio-websearch` gained an opt-in `compact: true` for URL scouting: one

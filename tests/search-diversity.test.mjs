@@ -5,7 +5,7 @@ import {
 	applyDomainDiversityCap,
 	DOMAIN_DIVERSITY_CAP,
 	ENGINE_WEIGHTS,
-} from "../src/search.ts";
+} from "../src/search-ranking.ts";
 
 // ─── helpers ───────────────────────────────────────────────────────
 

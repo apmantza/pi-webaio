@@ -12,7 +12,8 @@ import type { SearchResult } from "./types.ts";
 import { bestSentence, chunkHeadings, chunkMarkdown } from "./chunker.ts";
 import { createBM25Scorer } from "./bm25.ts";
 import { trustTierBoost, trustTierForSourceType } from "./source-trust.ts";
-import { canonicalizeUrl, stripWww } from "./search.ts";
+import { stripWww } from "./domain.ts";
+import { canonicalizeUrl } from "./search-dedup.ts";
 import type { SourceType } from "./types.ts";
 
 // ─── Filesystem-safe naming ─────────────────────────────────────────────

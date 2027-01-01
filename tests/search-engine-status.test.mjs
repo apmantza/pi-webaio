@@ -5,16 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, beforeEach } from "node:test";
 import { setConfigDir } from "../src/config.ts";
+import { parseBraveApiResults } from "../src/search-engines.ts";
+import { sessionEngineHealth } from "../src/search-health.ts";
 import {
 	buildEngineStatusMap,
 	classifyEngineStatus,
 	engineStatusNotes,
 	describeEngineStatus,
 	formatEngineLatency,
-	parseBraveApiResults,
-	searchWeb,
-	sessionEngineHealth,
-} from "../src/search.ts";
+} from "../src/search-status.ts";
+import { searchWeb } from "../src/search.ts";
 import { storeSearchResults } from "../src/session-store.ts";
 
 // ─── classifyEngineStatus — one test per outcome (P2) ──────────────

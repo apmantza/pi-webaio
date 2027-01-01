@@ -2,19 +2,22 @@
 // status of every engine, and the text and typed result made from both.
 
 import type { loadGoggles } from "../goggles.ts";
+import { isGoogleRedirectUrl } from "../client-redirect.ts";
 import {
-	buildResultBuckets,
 	canonicalizeUrl,
 	dropGoogleRedirectDuplicates,
+} from "../search-dedup.ts";
+import {
+	buildResultBuckets,
 	ENGINE_WEIGHTS,
+	scoreAndRankResults,
+} from "../search-ranking.ts";
+import {
 	engineStatusNotes,
 	formatEngineLatency,
-	isGoogleRedirectUrl,
-	renderSearchResults,
-	scoreAndRankResults,
-	tidySnippet,
 	type EngineStatusMap,
-} from "../search.ts";
+} from "../search-status.ts";
+import { renderSearchResults, tidySnippet } from "../search-text.ts";
 import type { SearchResult } from "../types.ts";
 import type { ToolOutputs } from "./output-schemas.ts";
 import type { SearchProviderProgress } from "./search-render.ts";

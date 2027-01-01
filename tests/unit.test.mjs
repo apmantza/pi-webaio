@@ -37,7 +37,7 @@ import {
 import {
 	extractDdgUrl,
 	parseDuckDuckGoResults,
-} from "../src/search.ts";
+} from "../src/search-engines.ts";
 import { scanForSecrets } from "../src/security.ts";
 import {
 	normalizeCacheKey,
