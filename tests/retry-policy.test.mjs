@@ -5,7 +5,7 @@
 // the error called retryable, Parallel ignored the header, and a GitHub
 // `Retry-After: 3600` made a call hang for an hour.
 //
-// Offline: `wreq-js`, `pdf-parse` and the global fetch are stubbed at their boundary.
+// Offline: `wreq-js`, `unpdf` and the global fetch are stubbed at their boundary.
 
 import { strict as assert } from "node:assert";
 import { after, beforeEach, mock, test } from "node:test";
@@ -31,16 +31,17 @@ mock.module("wreq-js", {
 /** Set per test: what reading the PDF does. */
 let readPdf;
 let destroyed = 0;
-mock.module("pdf-parse", {
+mock.module("unpdf", {
 	namedExports: {
-		PDFParse: class {
-			load = async () => {};
-			getText = async () => readPdf();
-			destroy = async () => {
-				destroyed += 1;
-				throw new Error("worker already gone");
-			};
-		},
+		getResolvedPDFJS: async () => ({
+			getDocument: () => ({
+				promise: Promise.resolve({ numPages: 1, getPage: async () => readPdf() }),
+				destroy: async () => {
+					destroyed += 1;
+					throw new Error("worker already gone");
+				},
+			}),
+		}),
 	},
 });
 const realFetch = globalThis.fetch;
@@ -138,7 +139,13 @@ const pdfDeps = {
 
 // Recurrence prevented: every PDF read left its parsed document in memory.
 for (const [name, read] of [
-	["read", async () => ({ text: "The lever is red.", total: 1 })],
+	["read", async () => ({
+		getViewport: () => ({ convertToViewportPoint: (x, y) => [x, y] }),
+		getTextContent: async () => ({
+			items: [{ str: "The lever is red.", transform: [1, 0, 0, 1, 0, 0], width: 90, height: 12 }],
+		}),
+		cleanup() {},
+	})],
 	["that cannot be read", async () => Promise.reject(new Error("bad xref"))],
 ]) {
 	test(`a PDF ${name} is released`, async () => {

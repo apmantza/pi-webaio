@@ -11,6 +11,10 @@ All notable changes to pi-webaio will be documented in this file.
 - **Brave is searched only with an API key.** Without one we read its public results page, which now
   answers programs with a captcha; each search asked in vain and reported "rate-limited". Brave now shows as
   skipped ("no API key"), like TinyFish and Parallel. Set `BRAVE_API_KEY` in `~/.piwebaio/.env` to use it.
+- **An npm install takes about 90 MB instead of 371 MB.** It no longer brings pi itself, which only pi uses and already
+  has, nor the PDF library's drawing parts. PDFs are now read with `unpdf`: same text and columns,
+  with fewer stray spaces and line breaks around superscripts. An SDK project that type-checks its libraries (`skipLibCheck: false`) now needs
+  `@earendil-works/pi-coding-agent` as a dev dependency.
 
 ### Fixed
 

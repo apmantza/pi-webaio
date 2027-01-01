@@ -45,7 +45,7 @@ import {
 import { cleanMarkdown } from "./markdown-clean.ts";
 import { isDangerousUrl, scanForSecrets } from "./security.ts";
 import { BASE_TEMP, getStoredContentAnyAge } from "./session-store.ts";
-import { loadPdfParseCtor } from "./types.ts";
+import { loadPdfReader } from "./pdf.ts";
 import type { PullResult, FetchOpts, FetchErrorInfo } from "./types.ts";
 import { formatErrorInfo } from "./types.ts";
 import {
@@ -648,8 +648,8 @@ async function extractPDF(
 	url: string,
 ): Promise<PullResult | null> {
 	try {
-		const PDFParseCtor = await loadPdfParseCtor();
-		const parser = new PDFParseCtor({ data: new Uint8Array(buffer) });
+		const PdfReader = await loadPdfReader();
+		const parser = new PdfReader({ data: new Uint8Array(buffer) });
 		try {
 			await parser.load();
 			const data = await parser.getText();

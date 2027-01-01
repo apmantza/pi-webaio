@@ -57,13 +57,34 @@ try {
 	};
 	run(
 		npm,
-		["install", "--ignore-scripts", "--omit=peer", tarball],
+		["install", "--ignore-scripts", tarball],
 		consumer,
 		isolatedEnv,
 	);
 
-	// The static entrypoint must load without either browser implementation or
-	// pi's host-provided peer packages. Keep wreq's platform binding installed.
+	// A plain install once brought pi with its AI SDKs and PDF.js with a native
+	// drawing library: 371 MB, of which 285 MB was never used.
+	for (const unused of ["@earendil-works", "pdfjs-dist", "@napi-rs"]) {
+		assert.equal(existsSync(join(consumer, "node_modules", unused)), false, `${unused} is installed`);
+	}
+	const bin = join(consumer, "node_modules", "pi-webaio", "bin");
+	assert.match(run(process.execPath, [join(bin, "pi-webaio-cli.mjs"), "list"], consumer, isolatedEnv), /aio-websearch/);
+	const mcp = execFileSync(process.execPath, [join(bin, "pi-webaio-mcp.mjs")], {
+		cwd: consumer,
+		env: isolatedEnv,
+		encoding: "utf8",
+		timeout: 30_000,
+		stdio: ["pipe", "pipe", "pipe"],
+		input: [
+			{ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } },
+			{ method: "notifications/initialized" },
+			{ id: 2, method: "tools/list" },
+		].map((message) => `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`).join(""),
+	});
+	assert.match(mcp, /"name":"aio-webfetch"/);
+
+	// The static entrypoint must load without either browser implementation.
+	// Keep wreq's platform binding installed.
 	for (const browserPackage of ["playwright", "playwright-core"]) {
 		rmSync(join(consumer, "node_modules", browserPackage), {
 			recursive: true,
@@ -71,10 +92,6 @@ try {
 		});
 		assert.equal(existsSync(join(consumer, "node_modules", browserPackage)), false);
 	}
-	rmSync(join(consumer, "node_modules", "@earendil-works"), {
-		recursive: true,
-		force: true,
-	});
 	const before = filesBelow(state);
 	writeFileSync(
 		join(consumer, "smoke.mjs"),
