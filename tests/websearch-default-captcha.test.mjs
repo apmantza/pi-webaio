@@ -88,6 +88,83 @@ test("websearch maps captcha_blocked to a blocked googleStatus with count 0", as
 	assert.match(result.details.googleStatus ?? "", /blocked/i);
 });
 
+// The wait for a late Google used to rewrite the lane's own status: a timeout read
+// "empty (Google returned 0 results)", and a lane that never answered stayed "pending".
+test("websearch reports a Google timeout as a timeout, not as empty", async () => {
+	const tool = setup({
+		googleSearch: async () => {
+			throw Object.assign(new Error("late"), { code: "deadline_expired" });
+		},
+	});
+	const result = await tool.execute("t-timeout", { query: "google timeout probe" });
+	assert.match(result.details.googleStatus, /^timeout/);
+	assert.match(result.content[0].text, /Google: requested but returned nothing — timeout/);
+});
+
+test("websearch reports a Google that never answers as a timeout, not as pending", async () => {
+	const tool = setup({
+		googleSearch: () => new Promise(() => {}),
+		deps: { searchDeadlineMs: 120, responseTargetMs: 60 },
+	});
+	const result = await tool.execute("t-never", { query: "google never probe" });
+	assert.match(result.details.googleStatus, /^timeout/);
+	assert.equal(result.structuredContent.engines.google.status, "timeout");
+});
+
+// With no time left to wait, an answer that was already there was thrown away.
+test("websearch keeps Google's answer when slow goggles used up the time", async () => {
+	const tool = setup({
+		deps: {
+			searchDeadlineMs: 40,
+			responseTargetMs: 30,
+			loadGoggles: () =>
+				new Promise((r) => setTimeout(r, 80, { name: "test", rules: [] })),
+		},
+	});
+	const result = await tool.execute("t-goggles", { query: "slow goggles probe" });
+	assert.equal(result.details.googleCount, 8);
+	assert.equal(result.details.googleStatus, "ok");
+});
+
+test("websearch keeps the note that Google's pages are incomplete", async () => {
+	const tool = setup({
+		googleSearch: async () => ({
+			results: [{ title: "g", url: "https://example.com/g", snippet: "g" }],
+			degraded: true,
+		}),
+	});
+	const result = await tool.execute("t-degraded", { query: "google degraded probe" });
+	assert.match(result.details.googleStatus, /^ok \(an extra SERP page failed/);
+});
+
+// That wait's timer was left running, which held the CLI open after its answer.
+test("websearch leaves no timer running once it has answered", async () => {
+	const timers = () =>
+		process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
+	const before = timers();
+	await setup().execute("t-timer", { query: "google grace timer probe" });
+	assert.ok(timers() <= before);
+});
+
+// The first update was the only unguarded one: when it threw, the search failed
+// and the spinner kept calling the host for as long as the process lived.
+test("websearch survives a host whose updates throw, and stops calling it", async () => {
+	let calls = 0;
+	const result = await setup().execute(
+		"t-host",
+		{ query: "throwing host probe" },
+		undefined,
+		() => {
+			calls += 1;
+			throw new Error("host");
+		},
+	);
+	assert.equal(result.details.googleCount, 8);
+	const after = calls;
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	assert.equal(calls, after);
+});
+
 test("captcha_blocked error propagates without legacy fallback (googleSearchWithDependencies)", async () => {
 	let legacyCalls = 0;
 	await assert.rejects(

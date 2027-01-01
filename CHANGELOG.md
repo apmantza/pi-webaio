@@ -18,6 +18,13 @@ All notable changes to pi-webaio will be documented in this file.
   have results for (7 of 58 in our checks). It is now asked once more, within the same time limit.
 - **A refused redirect was reported as a connection error.** When a site without HTTPS redirected to a private
   address, `aio-webfetch` said it could not connect and that a retry may help. It now says `blocked_ssrf`.
+- **A Google timeout was reported as "returned 0 results" or "pending".** It now says timeout. The note that
+  Google's later pages could not be read was lost the same way and is back.
+- **A search kept a timer running after its answer**, which could hold the command line open until the
+  3.5-second limit.
+- **A host that failed on the first progress update made the whole search fail**, and kept being called. The
+  search now goes on.
+- **Google's results were dropped when nothing was left of the time limit**, even if they had already arrived.
 
 ## [1.3.1] - 2026-12-31
 

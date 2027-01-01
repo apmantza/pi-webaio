@@ -118,8 +118,9 @@ export function settleEngineStatus(
 	const { responseTargetMs, searchDeadlineMs } = run.budget;
 	const missed = `timeout (response budget ${responseTargetMs}ms; hard deadline ${searchDeadlineMs}ms)`;
 	let engineStatus = results.http?.engineStatus;
+	// Google has its own wait, so it can be late when no other lane is.
+	if (google.enabled && !results.google) google.status = missed;
 	if (timedOut) {
-		if (google.enabled && !results.google) google.status = missed;
 		if (reddit.enabled && !results.reddit)
 			// Only a lane that actually made a request can time out. On a loaded CI
 			// runner the gated lane's own return loses the race to this aggregation, so
