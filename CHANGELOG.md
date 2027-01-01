@@ -8,6 +8,12 @@ All notable changes to pi-webaio will be documented in this file.
 
 ### Changed
 
+### Fixed
+
+## [1.4.0] - 2027-01-01
+
+### Changed
+
 - **Brave is searched only with an API key.** Without one we read its public results page, which now
   answers programs with a captcha; each search asked in vain and reported "rate-limited". Brave now shows as
   skipped ("no API key"), like TinyFish and Parallel. Set `BRAVE_API_KEY` in `~/.piwebaio/.env` to use it.
