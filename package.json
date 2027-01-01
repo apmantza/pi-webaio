@@ -180,7 +180,7 @@
     "ajv": "^8.17.1",
     "defuddle": "^0.19.2",
     "linkedom": "^0.18.12",
-    "pdf-parse": "^2.4.5",
+    "unpdf": "~3.1.1",
     "wreq-js": "^3.0.0",
     "youtube-transcript-plus": "^2.0.0",
     "ws": "^8.21.1"
@@ -191,6 +191,9 @@
     "@earendil-works/pi-roam": "^1.12.0"
   },
   "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
     "@earendil-works/pi-tui": {
       "optional": true
     },

@@ -112,7 +112,7 @@ test("Readability extracts article text", { timeout: TIMEOUT }, async (t) => {
 	assert.ok(article.textContent.length > 50);
 });
 
-test("pdf-parse extracts text from dummy PDF", {
+test("extracts text from dummy PDF", {
 	timeout: TIMEOUT,
 }, async (t) => {
 	const res = await fetchOrSkip(
@@ -125,9 +125,9 @@ test("pdf-parse extracts text from dummy PDF", {
 	const buf = Buffer.from(await res.arrayBuffer());
 	assert.ok(buf.length > 0);
 
-	const { loadPdfParseCtor } = await import("../src/types.ts");
-	const PDFParse = await loadPdfParseCtor();
-	const parser = new PDFParse({ data: new Uint8Array(buf) });
+	const { loadPdfReader } = await import("../src/pdf.ts");
+	const PdfReader = await loadPdfReader();
+	const parser = new PdfReader({ data: new Uint8Array(buf) });
 
 	await parser.load();
 	const data = await parser.getText();

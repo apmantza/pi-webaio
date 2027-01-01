@@ -1086,7 +1086,7 @@ test("reports a missing PDF parser as parse_error, not a network error", async (
 				body: encoder.encode("%PDF-1.4 body"),
 			}),
 		loadPdfParser: async () => {
-			throw new Error("pdf-parse did not export PDFParse");
+			throw new Error("unpdf did not load");
 		},
 	});
 	const result = await fetchPage("https://example.test/doc.pdf");

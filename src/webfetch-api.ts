@@ -38,7 +38,7 @@ import {
 	type FetchErrorCode,
 	type FetchPhase,
 } from "./tools/fetch-error.ts";
-import { loadPdfParseCtor, type PdfParseCtor } from "./types.ts";
+import { loadPdfReader, type PdfReader, type PdfReaderCtor } from "./pdf.ts";
 
 export const DEFAULT_WEBFETCH_BROWSER = "chrome_145";
 export const DEFAULT_WEBFETCH_OS = "windows";
@@ -236,7 +236,7 @@ export interface StaticWebFetchDependencies {
 		},
 	): Promise<StaticResponse>;
 	sleep(ms: number): Promise<void>;
-	loadPdfParser(): Promise<PdfParseCtor>;
+	loadPdfParser(): Promise<PdfReaderCtor>;
 }
 
 interface ByteBudget {
@@ -323,7 +323,7 @@ const defaultDependencies: StaticWebFetchDependencies = {
 	// needed by this entrypoint; the default transport is a real wreq Transport.
 	request: async (url, init) => wreqFetch(url, init as any),
 	sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-	loadPdfParser: loadPdfParseCtor,
+	loadPdfParser: loadPdfReader,
 };
 
 function numericOption(
@@ -827,7 +827,7 @@ async function extractPdf(
 	url: string,
 	format: StaticWebFetchFormat,
 	signal: AbortSignal,
-	loadParser: () => Promise<PdfParseCtor>,
+	loadParser: () => Promise<PdfReaderCtor>,
 ): Promise<ExtractedContent> {
 	if (format === "raw" || format === "json" || format === "html") {
 		throw new StaticFetchException(
@@ -836,10 +836,10 @@ async function extractPdf(
 			{ phase: "processing", finalUrl: url },
 		);
 	}
-	let parser: InstanceType<PdfParseCtor>;
+	let parser: PdfReader;
 	try {
-		const PdfParse = await raceWithAbort(loadParser(), signal);
-		parser = new PdfParse({ data: body });
+		const Reader = await raceWithAbort(loadParser(), signal);
+		parser = new Reader({ data: body });
 	} catch (error) {
 		if (signal.aborted) throw abortException(signal);
 		throw new StaticFetchException(
