@@ -11,6 +11,7 @@ import { guardPage } from "../src/browser-guard.ts";
 import { checkedFetch } from "../src/checked-fetch.ts";
 import { fetchWithPlaywright, smartFetch } from "../src/fetch.ts";
 import { bypassUrl } from "../src/paywall.ts";
+import { callTool } from "../src/sdk.ts";
 import { parseCidr, setSsrfAllowRangesForTest } from "../src/security.ts";
 
 // Before the first test: once those have ended, `after` runs.
@@ -246,4 +247,15 @@ test("the browser is refused a private address too", { skip: noChrome }, async (
 	await t.test("ordinary redirects still work", async () => {
 		assert.match(await render("/other"), /the end/);
 	});
+});
+
+// Recurrence: the browser, tried after a failed connection, was refused, and the
+// caller was told "could not connect, retry may help". The site speaks no HTTPS,
+// so the first try cannot connect to it.
+test("aio-webfetch reports the browser's refusal, not the failed first try", { skip: noChrome }, async () => {
+	const { result } = await callTool("aio-webfetch", { url: `${site}/go` });
+	assert.ok(seen.some((req) => req.url === "/go"));
+	assert.equal(result.error.code, "blocked_ssrf");
+	assert.equal(result.error.retryable, false);
+	assert.deepEqual(leaked, []);
 });

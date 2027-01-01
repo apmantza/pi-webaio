@@ -222,3 +222,61 @@ test("measured: a slow engine no longer bounds the total search time", async () 
 	);
 	assert.ok(afterMs < beforeMs, "deadline must reduce total search time");
 });
+
+// ─── Bing's false "no results" ─────────────────────────────────────
+// Recurrence: Bing answered "There are no results" to 7 of 58 ordinary queries,
+// and had ten when asked again; the search went without it.
+const BING_HTML =
+	'<ol id="b_results"><li class="b_algo"><h2><a href="https://example.org/">Example</a></h2></li></ol>';
+const BING_NONE =
+	'<ol id="b_results"><li class="b_no">There are no results for x</li></ol>';
+
+/** Search with Bing giving `answers` in turn: a page, a status, an Error or "never". */
+async function searchBing(name, answers, engineDeadlineMs = 2000) {
+	resetEngineHealth();
+	const asked = [];
+	const others = makeFetchFn({ ddg: { text: DDG_HTML } });
+	const r = await searchWeb(`bing-${name}`, undefined, {
+		engineDeadlineMs,
+		fetchFn: async (url, options) => {
+			if (idForUrl(url) !== "bing") return others(url, options);
+			const answer = answers[asked.length];
+			asked.push(options.timeoutMs);
+			if (answer === "never") return new Promise(() => {});
+			if (answer instanceof Error) throw answer;
+			return typeof answer === "number"
+				? { text: "", url, status: answer }
+				: { text: answer, url, status: 200 };
+		},
+	});
+	return { asked, bing: r.engineStatus.bing };
+}
+
+test("Bing is asked again after a page without results", async () => {
+	const { asked, bing } = await searchBing("again", [BING_NONE, BING_HTML]);
+	assert.equal(asked.length, 2);
+	assert.ok(asked[1] <= 2000, "the second try has what is left of the time");
+	assert.equal(bing.status, "ok");
+	assert.equal(bing.count, 1);
+});
+
+test("Bing is asked once when it has results, refuses or fails", async () => {
+	assert.equal((await searchBing("once", [BING_HTML])).asked.length, 1);
+	assert.equal((await searchBing("fails", [new Error("reset")])).bing.status, "error");
+	const refused = await searchBing("refused", [429]);
+	assert.equal(refused.asked.length, 1);
+	assert.equal(refused.bing.status, "quota");
+});
+
+test("Bing's first answer stands when the second is no better", async () => {
+	for (const [name, second] of [
+		["none", BING_NONE],
+		["error", new Error("reset")],
+		["429", 429],
+		["late", "never"],
+	]) {
+		const { asked, bing } = await searchBing(name, [BING_NONE, second], 300);
+		assert.equal(asked.length, 2, name);
+		assert.equal(bing.status, "empty", name);
+	}
+});
