@@ -72,27 +72,25 @@ export function startSearchProgress(
 	let spinnerTick = 0;
 	let elapsedMs = 0;
 	let finished = false;
-	const send = () =>
-		onUpdate?.({
-			content: [
-				{
-					type: "text",
-					text: `Searching "${run.query}" via ${engineNames.join(", ")}...`,
-				},
-			],
-			details: {
-				query: run.query,
-				providers: rows.map((p) => ({ ...p })),
-				spinnerTick,
-				elapsedMs,
-				responseTargetMs: run.budget.responseTargetMs,
-			},
-		});
 	const update = () => {
 		if (finished) return;
 		elapsedMs = Date.now() - run.startedAt;
 		try {
-			send();
+			onUpdate?.({
+				content: [
+					{
+						type: "text",
+						text: `Searching "${run.query}" via ${engineNames.join(", ")}...`,
+					},
+				],
+				details: {
+					query: run.query,
+					providers: rows.map((p) => ({ ...p })),
+					spinnerTick,
+					elapsedMs,
+					responseTargetMs: run.budget.responseTargetMs,
+				},
+			});
 		} catch {
 			// A throwing host callback must never escape into the interval
 			// tick (uncaughtException) or a lane observer (unhandled rejection).
@@ -106,7 +104,7 @@ export function startSearchProgress(
 		}, SPINNER_INTERVAL_MS);
 		spinnerTimer.unref?.();
 	}
-	send();
+	update();
 
 	return {
 		rows,

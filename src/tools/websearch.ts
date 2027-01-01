@@ -130,22 +130,17 @@ async function collectLanes(
 		Math.max(Date.now(), run.responseDeadlineAt + run.budget.googleLaneMaxMs),
 	);
 	const graceMs = graceDeadlineAt - Date.now();
-	if (graceMs > 0 && google.enabled) {
+	if (google.enabled) {
+		// An answer that is already there wins, also when no time is left.
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		const late = await Promise.race([
 			googleLane,
-			new Promise<null>((r) => setTimeout(r, graceMs, null)),
+			new Promise<undefined>((r) => {
+				timer = setTimeout(() => r(undefined), graceMs);
+			}),
 		]);
-		if (late) {
-			results.google = late;
-			if (late.results.length > 0) {
-				google.status = "ok";
-			} else if (
-				!google.status.startsWith("error") &&
-				!google.status.startsWith("blocked")
-			) {
-				google.status = "empty (Google returned 0 results)";
-			}
-		}
+		clearTimeout(timer);
+		if (late) results.google = late;
 	}
 	return { results, timedOut: collected.timedOut };
 }
